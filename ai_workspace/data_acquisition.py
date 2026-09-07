@@ -22,10 +22,9 @@ from datetime import datetime
 SERIAL_PORT = "COM4"          # Linux: "/dev/ttyUSB0"
 BAUDRATE = 115200
 
-DATA_ROOT = "D:/Acconeer/portable_exploration_tool/data"  # đổi path cho phù hợp
+DATA_ROOT = "D:/capstone_project/ai_workspace/data-raw"  # đổi path cho phù hợp
 
-FALL_RECORD_SEC = 15.0         # lead-in (~6.4s) + hành động (~1-2s) + trailing (~6.4s)
-FALL_ACTION_HINT_SEC = 7.0     # gợi ý: nên ngã vào khoảng giây này (giữa recording)
+FALL_RECORD_SEC = 15.0   # đủ dài cho toàn bộ trial ngã
 
 NONFALL_RECORD_SEC = 75.0      # 60-90s, hoạt động diễn ra liên tục, mọi window đều hợp lệ
 
@@ -33,18 +32,17 @@ BASELINE_SEC = 30.0
 
 # Taxonomy theo kịch bản
 FALL_TYPES = [
-    ("standing", "front"), ("standing", "back"),
-    ("standing", "left"), ("standing", "right"),
-    ("sitting", "front"), ("sitting", "left"), ("sitting", "right"),
+    ("standing", "forward"), ("standing", "side"), ("standing", "backward"),
+    ("sitting", "forward"), ("sitting", "side"),
 ]
 NONFALL_ACTIVITIES = [
-    "walk_slow", "sit_stand", "crawl_low",
-    "kneel_squat", "pickup_object", "turn_direction",
+    "walking", "sitting_down", "standing_up", "picking_up", "lying_down",
 ]
 
 METADATA_FIELDS = [
     "trial_id", "person_id", "label", "posture", "direction",
     "activity", "record_start_iso", "record_duration_sec", "h5_filename",
+    "frame_count", "expected_frame_count", "note",
 ]
 
 
@@ -103,6 +101,12 @@ def record_trial(client, duration_sec: float, h5_path: str):
                 detached_recorder.close()
         except Exception:
             pass
+
+    expected_frame_count = int(duration_sec * 10)  # frame_rate = 10Hz trong connect_sensor()
+    drop_ratio = 1 - (frame_count / expected_frame_count)
+    if drop_ratio > 0.05:
+        print(f"  ⚠️  CẢNH BÁO: kỳ vọng ~{expected_frame_count} frame, "
+              f"thực tế {frame_count} ({drop_ratio * 100:.1f}% rớt). Cân nhắc ghi lại trial này.")
 
     return frame_count
 
@@ -183,13 +187,15 @@ def run_fall_trial(client, out_dir: str, person_id: str, csv_path: str):
     h5_path = os.path.join(out_dir, h5_filename)
 
     print(f"\n[{trial_id}] Vào vị trí, chuẩn bị tư thế {posture}.")
-    print(f"  Ghi sẽ kéo dài {FALL_RECORD_SEC:.0f}s. Hãy thực hiện hành động ngã vào "
-          f"khoảng giây thứ {FALL_ACTION_HINT_SEC:.0f} (không cần chính xác tuyệt đối).")
+    print(f"  Ghi sẽ kéo dài {FALL_RECORD_SEC:.0f}s. Thực hiện hành động ngã vào khoảng giữa "
+            f"recording (khoảng giây {FALL_RECORD_SEC / 2:.1f}, không cần chính xác tuyệt đối).")
     input("  Nhấn Enter khi sẵn sàng để bắt đầu ghi...")
 
     record_start_iso = datetime.now().isoformat()
+    expected_frame_count = int(FALL_RECORD_SEC * 10)
     frame_count = record_trial(client, FALL_RECORD_SEC, h5_path)
     print(f"  Xong trial. {frame_count} frame đã ghi.")
+    note = input("  Ghi chú biến thể quan sát được (Enter nếu không có): ").strip()
 
     append_metadata(csv_path, {
         "trial_id": trial_id,
@@ -201,6 +207,9 @@ def run_fall_trial(client, out_dir: str, person_id: str, csv_path: str):
         "record_start_iso": record_start_iso,
         "record_duration_sec": FALL_RECORD_SEC,
         "h5_filename": h5_filename,
+        "frame_count": frame_count,
+        "expected_frame_count": expected_frame_count,
+        "note": note,
     })
 
 
@@ -218,8 +227,10 @@ def run_nonfall_trial(client, out_dir: str, person_id: str, csv_path: str):
     input("  Nhấn Enter khi sẵn sàng để bắt đầu ghi...")
 
     record_start_iso = datetime.now().isoformat()
+    expected_frame_count = int(NONFALL_RECORD_SEC * 10)
     frame_count = record_trial(client, NONFALL_RECORD_SEC, h5_path)
     print(f"  Xong trial. {frame_count} frame đã ghi.")
+    note = input("  Ghi chú biến thể quan sát được (Enter nếu không có): ").strip()
 
     append_metadata(csv_path, {
         "trial_id": trial_id,
@@ -231,6 +242,9 @@ def run_nonfall_trial(client, out_dir: str, person_id: str, csv_path: str):
         "record_start_iso": record_start_iso,
         "record_duration_sec": NONFALL_RECORD_SEC,
         "h5_filename": h5_filename,
+        "frame_count": frame_count,
+        "expected_frame_count": expected_frame_count,
+        "note": note,
     })
 
 

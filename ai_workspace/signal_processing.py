@@ -15,7 +15,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 H5_PATH = "D:/Acconeer/portable_exploration_tool/data/gg.h5"   # <-- sửa đường dẫn thật của bạn
 
 FRAME_RATE = 10.0          # Hz, theo config record
-MAF_WINDOW = 5              # số frame dùng cho moving average filter (causal, trục frame)
+MAF_WINDOW = 1              # số frame dùng cho moving average filter (causal, trục frame)
 
 N_FFT = 64
 SWEEP_RATE = 2000.0         # Hz, fast-time sampling rate (sweep rate trong 1 frame)

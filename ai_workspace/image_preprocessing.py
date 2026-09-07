@@ -5,11 +5,12 @@ Cấu trúc dữ liệu (theo data_acquisition.py):
     DATA_ROOT/
       person_<id>/
         metadata.csv          (trial_id, person_id, label, posture, direction,
-                                activity, record_start_iso, record_duration_sec, h5_filename)
+                    activity, record_start_iso, record_duration_sec,
+                    h5_filename, frame_count, expected_frame_count, note)
         baseline.h5
         baseline_energy.json
-        fall_standing_front_001.h5
-        nonfall_walk_slow_001.h5
+        fall_standing_forward_001.h5
+        nonfall_walking_001.h5
         ...
 
 Với mỗi person_<id>:
@@ -24,7 +25,10 @@ Với mỗi person_<id>:
   4. Xuất 1 ảnh full-trial (toàn bộ doppler_columns) cho mỗi file .h5.
 
 CHẠY:
-    python image_preprocessing.py --data-root "./data" --out "./outputs/spectrograms"
+    python image_preprocessing.py
+
+Mặc định đọc dữ liệu raw từ ./data-raw và ghi kết quả vào ./data_processed,
+tính tương đối theo thư mục chứa file này. Có thể ghi đè bằng --data-root và --out.
 """
 
 import sys
@@ -55,6 +59,9 @@ RESIZE_TO = 224       # kích thước ảnh cuối, khớp input MobileNetV2
 
 METADATA_FILENAME = "metadata.csv"
 BASELINE_FILENAME = "baseline.h5"
+PROJECT_DIR = Path(__file__).resolve().parent
+DEFAULT_DATA_ROOT = PROJECT_DIR / "data-raw"
+DEFAULT_OUTPUT_DIR = PROJECT_DIR / "data_processed"
 
 
 # ---------------------------------------------------------------
@@ -85,13 +92,26 @@ def compute_doppler_columns(h5_path: Path) -> np.ndarray:
 
 
 # ---------------------------------------------------------------
-# NORMALIZE PER-WINDOW
+# NORMALIZE PER-WINDOW (PERCENTILE CLIPPING + MIN-MAX)
 # ---------------------------------------------------------------
-def normalize_window_per_window(spec_db: np.ndarray) -> np.ndarray:
-    vmin = spec_db.min()
-    vmax = spec_db.max()
+def normalize_window_per_window(spec_db: np.ndarray, low_pct: float = 1.0, high_pct: float = 99.0) -> np.ndarray:
+    """
+    Thực hiện Percentile Clipping (mặc định 1%-99%) rồi Min-Max Scaling về [0.0, 1.0] cho từng window.
+    - low_pct, high_pct: Ngưỡng percentile cắt nhiễu ngoại lệ (outliers).
+    """
+    if low_pct > 0.0 or high_pct < 100.0:
+        vmin = np.percentile(spec_db, low_pct)
+        vmax = np.percentile(spec_db, high_pct)
+    else:
+        vmin = spec_db.min()
+        vmax = spec_db.max()
+
+    # Clip các giá trị cực trị nằm ngoài khoảng [vmin, vmax]
+    spec_clipped = np.clip(spec_db, vmin, vmax)
+
+    # Min-Max Scaling về [0, 1]
     denom = (vmax - vmin) if (vmax - vmin) > 1e-9 else 1e-9
-    spec_norm = (spec_db - vmin) / denom
+    spec_norm = (spec_clipped - vmin) / denom
     return np.clip(spec_norm, 0.0, 1.0)
 
 
@@ -144,7 +164,7 @@ def save_full_trial_image(doppler_columns: np.ndarray, out_path: Path, trial_id:
 # ---------------------------------------------------------------
 # Xử lý 1 person
 # ---------------------------------------------------------------
-def process_person(person_dir: Path, out_dir: Path, energy_writer):
+def process_person(person_dir: Path, out_dir: Path, energy_writer, clip_low: float = 1.0, clip_high: float = 99.0):
     person_id = person_dir.name.replace("person_", "")
     metadata_path = person_dir / METADATA_FILENAME
     baseline_path = person_dir / BASELINE_FILENAME
@@ -169,12 +189,13 @@ def process_person(person_dir: Path, out_dir: Path, energy_writer):
 
     total_saved = 0
     for row in rows:
-        total_saved += process_trial(row, person_dir, out_dir, baseline_stats, energy_writer)
+        total_saved += process_trial(row, person_dir, out_dir, baseline_stats, energy_writer, clip_low, clip_high)
 
     return total_saved
 
 
-def process_trial(row: dict, person_dir: Path, out_dir: Path, baseline_stats: dict, energy_writer):
+def process_trial(row: dict, person_dir: Path, out_dir: Path, baseline_stats: dict, energy_writer,
+                  clip_low: float = 1.0, clip_high: float = 99.0):
     trial_id = row.get("trial_id", "unknown")
     h5_filename = row.get("h5_filename")
     if not h5_filename:
@@ -208,7 +229,7 @@ def process_trial(row: dict, person_dir: Path, out_dir: Path, baseline_stats: di
         energy_linear = compute_window_energy(spec)
 
         spec_db = 10 * np.log10(spec + 1e-12)
-        spec_norm = normalize_window_per_window(spec_db)
+        spec_norm = normalize_window_per_window(spec_db, low_pct=clip_low, high_pct=clip_high)
 
         name = f"{trial_id}_spec_{idx:04d}"
         npy_path, png_path = save_spectrogram(spec_norm, name, trial_out_dir, RESIZE_TO)
@@ -253,9 +274,12 @@ def process_trial(row: dict, person_dir: Path, out_dir: Path, baseline_stats: di
 # ---------------------------------------------------------------
 def main():
     parser = argparse.ArgumentParser(description="Batch image preprocessing cho toàn bộ dataset")
-    parser.add_argument("--data-root", required=True,
-                         help="Thư mục gốc chứa các folder person_<id> (ví dụ: ./data hoặc D:/Acconeer/data)")
-    parser.add_argument("--out", default="spectrograms_output", help="Thư mục xuất ảnh/npy")
+    parser.add_argument("--data-root", default=str(DEFAULT_DATA_ROOT),
+                         help=f"Thư mục gốc chứa person_<id> (mặc định: {DEFAULT_DATA_ROOT})")
+    parser.add_argument("--out", default=str(DEFAULT_OUTPUT_DIR),
+                         help=f"Thư mục xuất ảnh/npy/report (mặc định: {DEFAULT_OUTPUT_DIR})")
+    parser.add_argument("--clip-low", type=float, default=1.0, help="Lower percentile cho clipping (default: 1.0)")
+    parser.add_argument("--clip-high", type=float, default=99.0, help="Upper percentile cho clipping (default: 99.0)")
     args = parser.parse_args()
 
     data_root = Path(args.data_root).resolve()
@@ -280,7 +304,8 @@ def main():
         energy_writer.writeheader()
 
         for person_dir in person_dirs:
-            total_saved += process_person(person_dir, out_dir, energy_writer)
+            total_saved += process_person(person_dir, out_dir, energy_writer,
+                                          clip_low=args.clip_low, clip_high=args.clip_high)
 
     print(f"\nHoàn tất toàn bộ dataset.")
     print(f"  Tổng số spectrogram đã lưu: {total_saved}")
