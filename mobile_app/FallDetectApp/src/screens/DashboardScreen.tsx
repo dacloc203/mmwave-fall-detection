@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import StatusPanel from '../components/StatusPanel';
 import GlassCard from '../components/GlassCard';
 import { colors } from '../theme/colors';
+import AlertModal from '../components/AlertModal';
 
 export default function DashboardScreen() {
   // Dùng useState để chuẩn bị tích hợp MQTT và sửa lỗi TypeScript CFA
@@ -57,6 +58,12 @@ export default function DashboardScreen() {
           </ScrollView>
         </SafeAreaView>
       </View>
+
+      {/* Thêm Modal Cảnh Báo */}
+      <AlertModal 
+        visible={hasFallen} 
+        onAcknowledge={() => setHasFallen(false)} // Khi bấm xác nhận, tắt cảnh báo
+      />
     </ImageBackground>
   );
 }

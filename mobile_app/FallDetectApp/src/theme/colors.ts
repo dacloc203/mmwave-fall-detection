@@ -4,6 +4,6 @@ export const colors = {
   warning: '#FFD60A', // Vàng - Dùng SIM dự phòng
   text: '#FFFFFF',
   textSecondary: '#EBEBF5',
-  glassBackground: 'rgba(0, 0, 0, 0.4)', // Nền kính tối màu
+  glassBackground: 'rgba(0, 0, 0, 0.4)',
   glassBorder: 'rgba(255, 255, 255, 0.2)',
 };
