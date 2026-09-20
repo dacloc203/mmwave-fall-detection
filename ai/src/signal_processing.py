@@ -10,7 +10,6 @@ sys.stdout.reconfigure(encoding='utf-8')
 H5_PATH = ""   # <-- sửa đường dẫn thật của bạn
 
 FRAME_RATE = 10.0          # Hz, theo config record
-MAF_WINDOW = 1              # số frame dùng cho moving average filter (causal, trục frame)
 
 N_FFT = 64
 SWEEP_RATE = 2800.0         # Hz, fast-time sampling rate (sweep rate trong 1 frame)
@@ -42,15 +41,6 @@ def remove_dc(frame: np.ndarray) -> np.ndarray:
     """Mean subtraction (DC removal) trên trục sweep, trong từng frame.
     frame: (n_sweeps, n_bins)"""
     return frame - frame.mean(axis=0, keepdims=True)
-
-def causal_maf(iq_raw: np.ndarray, L: int = 5) -> np.ndarray:
-    """Causal MAF trên trục FRAME (slow-time dài), áp TRƯỚC FFT.
-    Giữ nguyên trục sweep và range bin."""
-    out = np.empty_like(iq_raw)
-    for i in range(iq_raw.shape[0]):
-        start = max(0, i - L + 1)
-        out[i] = iq_raw[start:i + 1].mean(axis=0)
-    return out
 
 def fft_per_frame(frame: np.ndarray, window: np.ndarray, n_fft: int) -> np.ndarray:
     """FFT trên trục sweep, cho TỪNG range bin, two-sided.
@@ -96,22 +86,22 @@ if __name__ == "__main__":
     for i in range(n_frames):
         iq_dc_removed[i] = remove_dc(iq_raw[i])
 
-    # Bước 2: Causal MAF trên trục frame
-    iq_maf = causal_maf(iq_dc_removed, L=MAF_WINDOW)
-
-    # Bước 3-4: với mỗi frame -> FFT (Hamming) -> range aggregation
     window = np.hamming(n_sweeps)
     doppler_columns = []
     for i in range(n_frames):
-        frame = iq_maf[i]
+        frame = iq_dc_removed[i]
+
+        # Bước 2: FFT theo trục sweep
         spectrum_per_bin = fft_per_frame(frame, window, N_FFT)
+
+        # Bước 3: Cộng năng lượng theo range bin
         doppler_col = aggregate_range(spectrum_per_bin)
         doppler_columns.append(doppler_col)
 
     doppler_columns = np.array(doppler_columns)  # (n_frames, N_FFT)
     print(f"Đã tạo danh sách Doppler columns, shape: {doppler_columns.shape}")
 
-    # Bước 5: Build spectrogram 64x64 (sliding window, có overlap)
+    # Bước 4: Build spectrogram 64x64 (sliding window, có overlap)
     spectrograms = build_spectrogram(doppler_columns, window_size=64, stride=10)
 
     # ---------------------------------------------------------------
@@ -122,8 +112,8 @@ if __name__ == "__main__":
 
     full_spec_db = 10 * np.log10(doppler_columns.T + 1e-12)  # (N_FFT, n_frames)
 
-    vmin_val = np.percentile(full_spec_db, 2)
-    vmax_val = np.percentile(full_spec_db, 98)
+    vmin_val = np.percentile(full_spec_db, 1)
+    vmax_val = np.percentile(full_spec_db, 99)
 
     print(f"full_spec_db min={full_spec_db.min():.2f} dB, "
           f"max={full_spec_db.max():.2f} dB, "

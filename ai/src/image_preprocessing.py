@@ -11,8 +11,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from signal_processing import (
-    load_iq_frames, causal_maf, remove_dc, fft_per_frame, aggregate_range,
-    build_spectrogram, MAF_WINDOW, N_FFT, FRAME_RATE, SWEEP_RATE, WAVELENGTH,
+    load_iq_frames, remove_dc, fft_per_frame, aggregate_range,
+    build_spectrogram, N_FFT, FRAME_RATE, SWEEP_RATE, WAVELENGTH,
 )
 
 # ---------------------------------------------------------------
@@ -41,12 +41,10 @@ def compute_doppler_columns(h5_path: Path) -> np.ndarray:
     for i in range(n_frames):
         iq_dc_removed[i] = remove_dc(iq_raw[i])
 
-    iq_maf = causal_maf(iq_dc_removed, L=MAF_WINDOW)
-
     window = np.hamming(n_sweeps)
     doppler_columns = []
     for i in range(n_frames):
-        frame = iq_maf[i]
+        frame = iq_dc_removed[i]
         spectrum_per_bin = fft_per_frame(frame, window, N_FFT)
         doppler_col = aggregate_range(spectrum_per_bin)
         doppler_columns.append(doppler_col)
@@ -104,8 +102,8 @@ def save_full_trial_image(doppler_columns: np.ndarray, out_path: Path, trial_id:
     n_frames = doppler_columns.shape[0]
     full_spec_db = 10 * np.log10(doppler_columns.T + 1e-12)  # (N_FFT, n_frames)
 
-    vmin_val = np.percentile(full_spec_db, 2)
-    vmax_val = np.percentile(full_spec_db, 98)
+    vmin_val = np.percentile(full_spec_db, 1)
+    vmax_val = np.percentile(full_spec_db, 99)
 
     freqs = np.fft.fftshift(np.fft.fftfreq(N_FFT, d=1.0 / SWEEP_RATE))
     velocities = freqs * WAVELENGTH / 2.0
