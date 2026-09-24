@@ -1,9 +1,9 @@
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import Icon from 'react-native-vector-icons/Ionicons'; // Import Vector Icons
 import DashboardScreen from '../screens/DashboardScreen';
 import LogScreen from '../screens/LogScreen';
 import { colors } from '../theme/colors';
-import { Text } from 'react-native';
 
 const Tab = createBottomTabNavigator();
 
@@ -13,15 +13,36 @@ export default function BottomTabNavigator() {
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarStyle: {
-          backgroundColor: '#121212',
-          borderTopColor: 'rgba(255,255,255,0.1)',
+          position: 'absolute',
+          bottom: 20,
+          left: 20,
+          right: 20,
+          backgroundColor: 'rgba(255, 255, 255, 0.95)', // Đổi sang nền trắng
+          borderRadius: 25,
+          height: 65,
+          borderTopWidth: 0,
+          elevation: 10,              
+          shadowColor: '#000',       
+          shadowOffset: { width: 0, height: 4 },
+          shadowOpacity: 0.15, // Tăng opacity bóng đổ lên một chút
+          shadowRadius: 8,
         },
+        tabBarShowLabel: true,
         tabBarActiveTintColor: colors.success,
         tabBarInactiveTintColor: colors.textSecondary,
-        tabBarIcon: ({ color }) => {
-          // Bạn có thể cài react-native-vector-icons để dùng icon thật. Tạm dùng Text emoji:
-          let icon = route.name === 'Dashboard' ? '🏠' : '📋';
-          return <Text style={{ fontSize: 20, color }}>{icon}</Text>;
+        tabBarIcon: ({ focused, color, size }) => {
+          let iconName = '';
+          if (route.name === 'Dashboard') {
+            // Icon chip IC phần cứng cho Giám sát
+            iconName = focused ? 'hardware-chip' : 'hardware-chip-outline';
+          } else if (route.name === 'Logs') {
+            // Icon văn bản cho Nhật ký
+            iconName = focused ? 'receipt' : 'receipt-outline';
+          }
+          return <Icon name={iconName} size={size + 2} color={color} />;
+        },
+        tabBarItemStyle: {
+          paddingVertical: 10,       // Căn chỉnh icon và chữ
         },
       })}
     >

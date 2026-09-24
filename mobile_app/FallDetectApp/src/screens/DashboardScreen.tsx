@@ -1,112 +1,124 @@
 import React, { useState } from 'react';
-import { ImageBackground, ScrollView, StyleSheet, Text, View, StatusBar } from 'react-native';
+import { View, ScrollView, StyleSheet, Text, StatusBar, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import StatusPanel from '../components/StatusPanel';
 import GlassCard from '../components/GlassCard';
-import { colors } from '../theme/colors';
 import AlertModal from '../components/AlertModal';
+import { colors } from '../theme/colors';
 
 export default function DashboardScreen() {
-  // Dùng useState để chuẩn bị tích hợp MQTT và sửa lỗi TypeScript CFA
   const [isSystemOn, setIsSystemOn] = useState<boolean>(true);
   const [hasFallen, setHasFallen] = useState<boolean>(false);
   const [networkType, setNetworkType] = useState<'WIFI' | 'SIM'>('SIM');
 
   return (
-    <ImageBackground
-      source={require('../assets/background.png')}
-      style={styles.background}
-      resizeMode="cover"
-    >
-      {/* Lớp phủ làm tối background để nội dung không bị chìm */}
-      <View style={styles.overlay}>
-        {/* @ts-ignore: Bỏ qua cảnh báo thiếu type của thuộc tính translucent */}
-        <StatusBar barStyle="light-content" translucent={true} backgroundColor="transparent" />
-        
-        <SafeAreaView style={styles.safeArea}>
-          <ScrollView contentContainerStyle={styles.container}>
-            <View style={styles.headerContainer}>
-              <Text style={styles.headerTitle}>Hệ Thống Giám Sát</Text>
-              <Text style={styles.headerSubtitle}>Trạng thái thời gian thực</Text>
-            </View>
-
-            <StatusPanel
-              title="Nguồn Hệ thống"
-              statusText={isSystemOn ? "ĐANG BẬT" : "ĐÃ TẮT"}
-              statusColor={isSystemOn ? colors.success : colors.danger}
-            />
-
-            <StatusPanel
-              title="Giám sát Té ngã"
-              statusText={hasFallen ? "PHÁT HIỆN NGÃ!" : "BÌNH THƯỜNG"}
-              statusColor={hasFallen ? colors.danger : colors.success}
-            />
-
-            <StatusPanel
-              title="Kết nối Mạng"
-              statusText={networkType === 'WIFI' ? "WIFI ỔN ĐỊNH" : "SIM DỰ PHÒNG"}
-              statusColor={networkType === 'WIFI' ? colors.success : colors.warning}
-            />
-            
-            {networkType === 'SIM' && (
-              <GlassCard style={styles.alertCard}>
-                <Text style={styles.alertText}>
-                  ⚠️ Cảnh báo: Đã mất kết nối WiFi. Hệ thống tự động chuyển sang mô-đun SIM để phát tín hiệu.
-                </Text>
-              </GlassCard>
-            )}
-          </ScrollView>
-        </SafeAreaView>
-      </View>
-
-      {/* Thêm Modal Cảnh Báo */}
-      <AlertModal 
-        visible={hasFallen} 
-        onAcknowledge={() => setHasFallen(false)} // Khi bấm xác nhận, tắt cảnh báo
+    <View style={styles.background}>
+      {/* @ts-ignore */}
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent={true} />
+      
+      {/* Watermark Logo đồng bộ góc phải */}
+      <Image 
+        source={require('../assets/logo.png')} 
+        style={styles.watermark} 
+        resizeMode="contain"
       />
-    </ImageBackground>
+
+      <SafeAreaView style={styles.safeArea}>
+        <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
+          
+          <View style={styles.headerContainer}>
+            <Text style={styles.headerTitle}>Hệ Thống Giám Sát</Text>
+            <Text style={styles.headerSubtitle}>Trạng thái thời gian thực</Text>
+          </View>
+
+          <StatusPanel 
+            title="Nguồn Hệ thống" 
+            subtitle="Raspberry Pi 4"
+            statusText={isSystemOn ? "ĐANG BẬT" : "ĐÃ TẮT"} 
+            statusColor={isSystemOn ? colors.success : colors.danger}
+            iconName="hardware-chip-outline"
+          />
+
+          <StatusPanel 
+            title="Giám sát Té ngã" 
+            subtitle="Cảm biến Radar"
+            statusText={hasFallen ? "PHÁT HIỆN NGÃ" : "BÌNH THƯỜNG"} 
+            statusColor={hasFallen ? colors.danger : colors.success}
+            iconName="body-outline"
+          />
+
+          <StatusPanel 
+            title="Kết nối Mạng" 
+            subtitle="A5:42:71:1C:61:98"
+            statusText={networkType === 'WIFI' ? "WIFI" : "SIM"} 
+            statusColor={networkType === 'WIFI' ? colors.success : colors.warning}
+            iconName={networkType === 'WIFI' ? "wifi-outline" : "cellular-outline"}
+            />
+          
+          {networkType === 'SIM' && (
+            <GlassCard style={styles.alertCard}>
+              <Text style={styles.alertText}>
+                ⚠️ Cảnh báo: Đã mất kết nối WiFi. Hệ thống tự động chuyển sang mô-đun SIM để phát tín hiệu.
+              </Text>
+            </GlassCard>
+          )}
+          
+        </ScrollView>
+      </SafeAreaView>
+
+      <AlertModal visible={hasFallen} onAcknowledge={() => setHasFallen(false)} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   background: {
     flex: 1,
-    width: '100%',
+    backgroundColor: '#F0F2F5', // BẮT BUỘC CHỈNH MÀU NÀY
   },
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.7)', // Lớp kính đen che background
+  watermark: {
+    position: 'absolute',
+    top: 40,
+    right: -10,
+    width: 140,
+    height: 140,
+    opacity: 0.15,
+    zIndex: 0,
   },
-  safeArea: {
-    flex: 1,
+  safeArea: { 
+    flex: 1, 
+    zIndex: 1 
   },
   container: {
     flexGrow: 1,
-    padding: 20,
-    paddingTop: 60,
+    paddingHorizontal: 20,
+    paddingTop: 100,    // Đẩy toàn bộ nội dung xuống dưới để tránh nút 3 gạch
+    paddingBottom: 110, // Tránh bị thanh Bottom Tab che mất
   },
   headerContainer: {
-    marginBottom: 40,
-    alignItems: 'center',
+    marginBottom: 30,
+    alignItems: 'flex-start', // Căn trái đồng bộ
   },
-  headerTitle: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: colors.text,
-    marginBottom: 8,
+  headerTitle: { 
+    fontSize: 28, 
+    fontWeight: 'bold', 
+    color: colors.text, 
+    marginBottom: 8 
   },
-  headerSubtitle: {
-    fontSize: 16,
-    color: colors.textSecondary,
+  headerSubtitle: { 
+    fontSize: 16, 
+    color: colors.textSecondary 
   },
-  alertCard: {
-    backgroundColor: 'rgba(255, 214, 10, 0.15)',
-    borderColor: colors.warning,
+  alertCard: { 
+    backgroundColor: '#FFF8D6', 
+    borderColor: '#FFE58F', 
+    borderWidth: 1, 
+    elevation: 1 
   },
-  alertText: {
-    color: colors.warning,
-    fontSize: 15, // Tăng font chữ cảnh báo
-    fontWeight: '500',
-    lineHeight: 22,
+  alertText: { 
+    color: '#D97706', 
+    fontSize: 15, 
+    fontWeight: '600', 
+    lineHeight: 22 
   }
 });
