@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native'; // Thêm TouchableOpacity
 import Icon from 'react-native-vector-icons/Ionicons';
 import GlassCard from './GlassCard';
 
@@ -9,37 +9,46 @@ interface StatusPanelProps {
   statusText: string;
   statusColor: string;
   iconName: string;
+  iconLabel: string;
+  onPress?: () => void; // Khai báo thêm thuộc tính onPress (có dấu ? nghĩa là không bắt buộc)
 }
 
-export default function StatusPanel({ title, subtitle, statusText, statusColor, iconName }: StatusPanelProps) {
-  return (
-    <GlassCard>
-      <View style={styles.container}>
-        {/* Khối Icon màu đen giống hộp tai nghe */}
-        <View style={styles.iconBox}>
-          <Icon name={iconName} size={28} color="#A0A0A0" />
-          <Text style={styles.iconMiniText}>System</Text>
-        </View>
-
-        {/* Nội dung ở giữa */}
-        <View style={styles.textContainer}>
-          <Text style={styles.title}>{title}</Text>
-          <Text style={styles.subtitle}>{subtitle}</Text>
-        </View>
-
-        {/* Nút trạng thái dạng Neumorphism nhỏ */}
-        <View style={styles.btnDarkShadow}>
-          <View style={styles.btnLightShadow}>
-            <View style={styles.btnInner}>
-              <Text style={[styles.statusText, { color: statusColor }]}>{statusText}</Text>
-            </View>
+export default function StatusPanel({ title, subtitle, statusText, statusColor, iconName, iconLabel, onPress }: StatusPanelProps) {
+  
+  // Đóng gói nội dung bên trong lại
+  const Content = (
+    <View style={styles.container}>
+      <View style={styles.iconBox}>
+        <Icon name={iconName} size={28} color="#A0A0A0" />
+        <Text style={styles.iconMiniText}>{iconLabel}</Text>
+      </View>
+      <View style={styles.textContainer}>
+        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.subtitle}>{subtitle}</Text>
+      </View>
+      <View style={styles.btnDarkShadow}>
+        <View style={styles.btnLightShadow}>
+          <View style={styles.btnInner}>
+            <Text style={[styles.statusText, { color: statusColor }]}>{statusText}</Text>
           </View>
         </View>
       </View>
+    </View>
+  );
+
+  return (
+    <GlassCard>
+      {/* Nếu có truyền lệnh onPress thì bọc TouchableOpacity, nếu không thì hiện bình thường */}
+      {onPress ? (
+        <TouchableOpacity activeOpacity={0.6} onPress={onPress}>
+          {Content}
+        </TouchableOpacity>
+      ) : (
+        Content
+      )}
     </GlassCard>
   );
 }
-
 const NEO_BG = '#F0F2F5';
 
 const styles = StyleSheet.create({

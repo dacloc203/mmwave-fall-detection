@@ -1,48 +1,70 @@
 import React from 'react';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import Icon from 'react-native-vector-icons/Ionicons'; // Import Vector Icons
+// 1. Đổi thư viện import sang material-top-tabs
+import { createMaterialTopTabNavigator } from '@react-navigation/material-top-tabs';
+import Icon from 'react-native-vector-icons/Ionicons';
 import DashboardScreen from '../screens/DashboardScreen';
 import LogScreen from '../screens/LogScreen';
 import { colors } from '../theme/colors';
 
-const Tab = createBottomTabNavigator();
+// 2. Khởi tạo Material Top Tab
+const Tab = createMaterialTopTabNavigator();
 
 export default function BottomTabNavigator() {
   return (
     <Tab.Navigator
+      // 3. Ép thanh Tab nằm ở dưới cùng thay vì trên cùng
+      tabBarPosition="bottom" 
       screenOptions={({ route }) => ({
-        headerShown: false,
+        swipeEnabled: true,       // Bật tính năng vuốt tay để chuyển trang
+        animationEnabled: true,   // Bật hiệu ứng trượt khi bấm vào icon
+        
+        // Thiết kế thanh tab nổi (giữ nguyên style cũ của bạn)
         tabBarStyle: {
           position: 'absolute',
           bottom: 20,
           left: 20,
           right: 20,
-          backgroundColor: 'rgba(255, 255, 255, 0.95)', // Đổi sang nền trắng
+          backgroundColor: '#FFFFFF',
           borderRadius: 25,
           height: 65,
-          borderTopWidth: 0,
-          elevation: 10,              
-          shadowColor: '#000',       
+          elevation: 10,
+          shadowColor: '#000',
           shadowOffset: { width: 0, height: 4 },
-          shadowOpacity: 0.15, // Tăng opacity bóng đổ lên một chút
+          shadowOpacity: 0.15,
           shadowRadius: 8,
+          justifyContent: 'center', 
         },
-        tabBarShowLabel: true,
+        
+        // Ẩn thanh gạch chân màu xanh mặc định của Material Tabs
+        tabBarIndicatorStyle: {
+          height: 0, 
+        },
+        
+        tabBarShowIcon: true,
         tabBarActiveTintColor: colors.success,
         tabBarInactiveTintColor: colors.textSecondary,
-        tabBarIcon: ({ focused, color, size }) => {
+        
+        tabBarItemStyle: {
+          padding: 0,
+          flexDirection: 'column', // Xếp icon ở trên, chữ ở dưới
+        },
+        
+        tabBarLabelStyle: {
+          fontSize: 11,
+          textTransform: 'none', // Không tự động viết hoa toàn bộ chữ
+          fontWeight: '600',
+          margin: 0,
+        },
+        
+        tabBarIcon: ({ focused, color }) => {
           let iconName = '';
           if (route.name === 'Dashboard') {
-            // Icon chip IC phần cứng cho Giám sát
-            iconName = focused ? 'hardware-chip' : 'hardware-chip-outline';
+            iconName = focused ? 'eye' : 'eye-outline';
           } else if (route.name === 'Logs') {
-            // Icon văn bản cho Nhật ký
             iconName = focused ? 'receipt' : 'receipt-outline';
           }
-          return <Icon name={iconName} size={size + 2} color={color} />;
-        },
-        tabBarItemStyle: {
-          paddingVertical: 10,       // Căn chỉnh icon và chữ
+          // Material Tabs không truyền sẵn size, ta tự đặt size là 24
+          return <Icon name={iconName} size={24} color={color} />;
         },
       })}
     >
