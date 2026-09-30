@@ -1,0 +1,28 @@
+{
+  "baseline": {
+    "accuracy": "0.746 ± 0.066",
+    "precision": "0.723 ± 0.073",
+    "recall": "0.735 ± 0.118",
+    "f1": "0.724 ± 0.066",
+    "fall_detected": 41,
+    "n_fall_trials": 50,
+    "fall_detection_rate": 0.82,
+    "median_latency_sec": 1.8000000000000007,
+    "nonfall_trials_with_alarm": 26,
+    "n_nonfall_trials": 59,
+    "falls_with_early_alarm": 0
+  },
+  "specaug_sm": {
+    "accuracy": "0.752 ± 0.054",
+    "precision": "0.786 ± 0.135",
+    "recall": "0.657 ± 0.035",
+    "f1": "0.709 ± 0.036",
+    "fall_detected": 38,
+    "n_fall_trials": 50,
+    "fall_detection_rate": 0.76,
+    "median_latency_sec": 2.1000000000000005,
+    "nonfall_trials_with_alarm": 14,
+    "n_nonfall_trials": 59,
+    "falls_with_early_alarm": 1
+  }
+}

@@ -1,39 +1,23 @@
-"""
-Thu dữ liệu thô từ XM125 (A121) qua UART/USB-C.
-Yêu cầu: pip install acconeer-exptool
+# Thư viện cho ai/ (thu dữ liệu, xử lý, huấn luyện, notebook).
+# Phiên bản = bản đã chạy được trên máy phát triển (Windows, Python 3.12).
+# Cài: pip install -r ai/requirements.txt
+# Raspberry Pi dùng raspberry_pi/requirements.txt riêng (torch cho ARM cài theo hướng dẫn của PyTorch).
 
-LƯU Ý: Chỉ lo phần thu/ghi raw, KHÔNG xử lý DSP ở đây
-(tránh rớt frame do vòng lặp đọc UART bị chặn bởi tính toán nặng).
-DSP/cắt sliding window/xuất ảnh full-trial nằm ở signal_processing.py + image_preprocessing.py, 
-chạy offline sau khi có file .h5.
-"""
+# Thu dữ liệu radar XM125 (data_acquisition.py)
+acconeer-exptool==7.18.2
 
-"""
-Module DSP dùng chung cho toàn bộ pipeline xử lý radar (import lại ở
-image_preprocessing.py và các script khác cần dùng lại logic DSP này).
-"""
+# Xử lý tín hiệu + dữ liệu (signal_processing, image_preprocessing, window_selection, session_report)
+numpy==2.1.1
+h5py==3.16.0
+opencv-python==4.11.0.86
+matplotlib==3.10.3
+pandas==2.3.3
 
-"""
-Batch preprocessing cho toàn bộ dataset thu bằng data_acquisition.py.
+# Huấn luyện + đánh giá (notebooks/train_model.py, review_model.ipynb)
+torch==2.14.0
+torchvision==0.29.0
+scikit-learn==1.7.2
 
-Cấu trúc dữ liệu (theo data_acquisition.py):
-    DATA_ROOT/
-      person_<id>/
-        metadata.csv          (trial_id, person_id, label, posture, direction,
-                    activity, record_start_iso, record_duration_sec,
-                    h5_filename, frame_count, expected_frame_count, note)
-        fall_standing_forward_001.h5
-        nonfall_walking_001.h5
-        ...
-
-Với mỗi person_<id>:
-  1. Lặp qua từng row trong metadata.csv, chạy DSP cho từng file .h5,
-     cắt sliding window (window_size=64, stride=10), normalize PER-WINDOW
-     (không dùng percentile toàn session nữa), lưu .npy + .png.
-  2. Ghi metadata.csv cho từng window, gồm trial/window, đường dẫn file,
-     label và thông tin posture/direction/activity.
-  3. Xuất 1 ảnh full-trial (toàn bộ doppler_columns) cho mỗi file .h5.
-
-Mặc định đọc dữ liệu raw từ ../data/data_raw và ghi kết quả vào ../data/data_processed,
-tính tương đối theo thư mục chứa file này. Có thể ghi đè bằng --data-root và --out.
-"""
+# Notebook
+jupyterlab==4.4.9
+ipykernel==6.30.1

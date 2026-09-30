@@ -1,138 +1,91 @@
+"""
+Thư viện DSP dùng chung: train (image_preprocessing.py) và chạy real-time trên Raspberry Pi phải gọi
+CÙNG các hàm này để ảnh đầu vào model giống hệt nhau.
+
+Chuỗi xử lý:
+  1 frame I/Q (64 sweep x 3 range bin) -> DC removal -> Hamming + FFT theo sweep -> năng lượng
+  -> cộng 3 range bin -> 1 cột Doppler (64 bin vận tốc)
+  64 cột liên tiếp (6.4 s) -> dB -> cắt percentile 1-99% -> min-max [0, 1] -> 224x224 (đầu vào MobileNetV2)
+"""
+import cv2
 import h5py
 import numpy as np
-import matplotlib.pyplot as plt
-import sys
-sys.stdout.reconfigure(encoding='utf-8')
 
-# ---------------------------------------------------------------
-# 0. THAM SỐ
-# ---------------------------------------------------------------
-H5_PATH = ""   # <-- sửa đường dẫn thật của bạn
-
-FRAME_RATE = 10.0          # Hz, theo config record
-
-N_FFT = 64
-SWEEP_RATE = 2800.0         # Hz, fast-time sampling rate (sweep rate trong 1 frame)
+# Thông số radar (khớp cấu hình trong data_acquisition.py)
+FRAME_RATE = 10.0           # Hz
+N_FFT = 64                  # = sweeps_per_frame
+SWEEP_RATE = 2800.0         # Hz, tần số lấy mẫu theo sweep trong 1 frame
 WAVELENGTH = 3e8 / 60.5e9   # radar A121, 60.5 GHz
 
-DC_EXCLUDE_WIDTH = 3        # retained for compatibility with aggregate_range callers
+# Cắt window và tạo ảnh
+WINDOW_SIZE = 64            # frame / window = 6.4 s
+STRIDE = 10                 # bước trượt = 1 s
+RESIZE_TO = 224             # kích thước ảnh cuối, khớp input MobileNetV2
+CLIP_PERCENTILES = (1.0, 99.0)
+
 
 # ---------------------------------------------------------------
-# 1. ĐỌC FILE H5
+# Đọc file .h5
 # ---------------------------------------------------------------
 def load_iq_frames(h5_path: str) -> np.ndarray:
-    """
-    Đọc structured array (real, imag) int16 từ session/entry_0,
-    trả về complex64 array shape (n_frames, n_sweeps, n_bins).
-    """
+    """Đọc structured array (real, imag) int16 -> complex, shape (n_frames, n_sweeps, n_bins)."""
     with h5py.File(h5_path, "r") as f:
         raw = f["sessions"]["session_0"]["group_0"]["entry_0"]["result"]["frame"][()]
+    return raw["real"].astype(np.float32) + 1j * raw["imag"].astype(np.float32)
 
-    real = raw["real"].astype(np.float32)
-    imag = raw["imag"].astype(np.float32)
-    iq = real + 1j * imag  # complex64, shape (n_frames, n_sweeps, n_bins)
-    return iq
 
 # ---------------------------------------------------------------
-# 2. DSP PIPELINE
+# DSP từng frame
 # ---------------------------------------------------------------
-
 def remove_dc(frame: np.ndarray) -> np.ndarray:
-    """Mean subtraction (DC removal) trên trục sweep, trong từng frame.
-    frame: (n_sweeps, n_bins)"""
+    """Trừ trung bình theo trục sweep trong từng frame (loại vật tĩnh). frame: (n_sweeps, n_bins)."""
     return frame - frame.mean(axis=0, keepdims=True)
 
+
 def fft_per_frame(frame: np.ndarray, window: np.ndarray, n_fft: int) -> np.ndarray:
-    """FFT trên trục sweep, cho TỪNG range bin, two-sided.
-    frame: (n_sweeps, n_bins) đã qua DC removal.
-    Trả về magnitude^2 (energy), shape (n_fft, n_bins)."""
-    windowed = frame * window[:, None]  # Hamming áp lên trục sweep
-    spectrum = np.fft.fft(windowed, n=n_fft, axis=0)  # (n_fft, n_bins) complex
-    spectrum = np.fft.fftshift(spectrum, axes=0)
-    return np.abs(spectrum) ** 2  # energy, (n_fft, n_bins)
+    """Hamming + FFT theo trục sweep cho từng range bin -> năng lượng |X|^2, shape (n_fft, n_bins)."""
+    spectrum = np.fft.fftshift(np.fft.fft(frame * window[:, None], n=n_fft, axis=0), axes=0)
+    return np.abs(spectrum) ** 2
 
 
-def aggregate_range(spectrum_per_bin: np.ndarray, exclude_dc: bool = True,
-                    dc_exclude_width: int = DC_EXCLUDE_WIDTH) -> np.ndarray:
-    """Range bin aggregation SAU FFT, trên energy/magnitude.
-    spectrum_per_bin: (n_fft, n_bins) -> (n_fft,)
-
-    Tổng theo trục range bin, không đụng tới trục Doppler/velocity.
-    """
+def aggregate_range(spectrum_per_bin: np.ndarray) -> np.ndarray:
+    """Cộng năng lượng theo range bin: (n_fft, n_bins) -> (n_fft,)."""
     return spectrum_per_bin.sum(axis=1)
 
 
-def build_spectrogram(doppler_columns: np.ndarray, window_size: int = 64, stride: int = 10):
-    """Sliding window qua chuỗi frame (có overlap qua stride) -> stack thành ảnh 2D."""
-    spectrograms = []
-    for start in range(0, len(doppler_columns) - window_size + 1, stride):
-        spec = np.stack(doppler_columns[start:start + window_size], axis=1)  # (n_fft, window_size)
-        spectrograms.append(spec)
-    return spectrograms
+def doppler_column(frame: np.ndarray, window: np.ndarray) -> np.ndarray:
+    """1 frame I/Q -> 1 cột Doppler (N_FFT,). Real-time trên Pi gọi hàm này cho mỗi frame mới."""
+    return aggregate_range(fft_per_frame(remove_dc(frame), window, N_FFT))
+
+
+def compute_doppler_columns(iq_frames: np.ndarray) -> np.ndarray:
+    """(n_frames, n_sweeps, n_bins) -> (n_frames, N_FFT): năng lượng Doppler từng frame."""
+    window = np.hamming(iq_frames.shape[1])
+    return np.array([doppler_column(frame, window) for frame in iq_frames])
 
 
 # ---------------------------------------------------------------
-# MAIN (debug / xem thử 1 file .h5 cụ thể)
+# Window -> ảnh đầu vào model
 # ---------------------------------------------------------------
-if __name__ == "__main__":
-    print(f"Đọc file: {H5_PATH}")
-    iq_raw = load_iq_frames(H5_PATH)
-    print(f"Shape raw IQ: {iq_raw.shape}, dtype: {iq_raw.dtype}")
+def build_spectrogram(doppler_columns: np.ndarray, window_size: int = WINDOW_SIZE, stride: int = STRIDE):
+    """Cửa sổ trượt qua chuỗi cột Doppler -> list ảnh năng lượng (n_fft, window_size)."""
+    return [np.stack(doppler_columns[start:start + window_size], axis=1)
+            for start in range(0, len(doppler_columns) - window_size + 1, stride)]
 
-    n_frames, n_sweeps, n_bins = iq_raw.shape
 
-    # Bước 1: DC removal cho toàn bộ các frame
-    iq_dc_removed = np.zeros_like(iq_raw)
-    for i in range(n_frames):
-        iq_dc_removed[i] = remove_dc(iq_raw[i])
+def normalize_window(spec_db: np.ndarray) -> np.ndarray:
+    """Cắt percentile 1-99% rồi min-max về [0, 1] cho từng window."""
+    vmin, vmax = np.percentile(spec_db, CLIP_PERCENTILES[0]), np.percentile(spec_db, CLIP_PERCENTILES[1])
+    return np.clip((np.clip(spec_db, vmin, vmax) - vmin) / max(vmax - vmin, 1e-9), 0.0, 1.0)
 
-    window = np.hamming(n_sweeps)
-    doppler_columns = []
-    for i in range(n_frames):
-        frame = iq_dc_removed[i]
 
-        # Bước 2: FFT theo trục sweep
-        spectrum_per_bin = fft_per_frame(frame, window, N_FFT)
+def window_to_image(spec: np.ndarray) -> np.ndarray:
+    """Năng lượng (N_FFT x WINDOW_SIZE) -> ảnh [0, 1] float32 224x224 (vận tốc dương ở trên)."""
+    image = normalize_window(10 * np.log10(spec + 1e-12))
+    return np.clip(cv2.resize(np.flipud(image).astype(np.float32), (RESIZE_TO, RESIZE_TO),
+                              interpolation=cv2.INTER_CUBIC), 0.0, 1.0)
 
-        # Bước 3: Cộng năng lượng theo range bin
-        doppler_col = aggregate_range(spectrum_per_bin)
-        doppler_columns.append(doppler_col)
 
-    doppler_columns = np.array(doppler_columns)  # (n_frames, N_FFT)
-    print(f"Đã tạo danh sách Doppler columns, shape: {doppler_columns.shape}")
-
-    # Bước 4: Build spectrogram 64x64 (sliding window, có overlap)
-    spectrograms = build_spectrogram(doppler_columns, window_size=64, stride=10)
-
-    # ---------------------------------------------------------------
-    # VẼ KẾT QUẢ
-    # ---------------------------------------------------------------
-    freqs = np.fft.fftshift(np.fft.fftfreq(N_FFT, d=1.0 / SWEEP_RATE))
-    velocities = freqs * WAVELENGTH / 2.0
-
-    full_spec_db = 10 * np.log10(doppler_columns.T + 1e-12)  # (N_FFT, n_frames)
-
-    vmin_val = np.percentile(full_spec_db, 1)
-    vmax_val = np.percentile(full_spec_db, 99)
-
-    print(f"full_spec_db min={full_spec_db.min():.2f} dB, "
-          f"max={full_spec_db.max():.2f} dB, "
-          f"mean={full_spec_db.mean():.2f} dB\n"
-          f"Áp dụng vmin={vmin_val:.2f} dB, vmax={vmax_val:.2f} dB")
-
-    plt.figure(figsize=(5, 3))
-    plt.imshow(
-        full_spec_db, aspect='auto', origin='lower', cmap='viridis',
-        extent=[0, n_frames / FRAME_RATE, velocities[0], velocities[-1]],
-        vmin=vmin_val, vmax=vmax_val
-    )
-    plt.colorbar(label="Energy (dB)")
-    plt.title("Full Doppler Spectrogram")
-    plt.xlabel("Time (s)")
-    plt.ylabel("Velocity (m/s)")
-    ticks = np.arange(np.floor(velocities[0]*2)/2, np.ceil(velocities[-1]*2)/2 + 0.5, 0.5)
-    ticks = ticks[(ticks > -2.5) & (ticks < 2.5)]
-    plt.yticks(ticks)
-    plt.tight_layout()
-    plt.savefig("full_spectrogram_no_threshold.png", dpi=150)
-    plt.show()
+def velocity_axis() -> np.ndarray:
+    """Vận tốc (m/s) của từng bin Doppler sau fftshift; âm = tiến lại gần radar."""
+    return np.fft.fftshift(np.fft.fftfreq(N_FFT, d=1.0 / SWEEP_RATE)) * WAVELENGTH / 2.0

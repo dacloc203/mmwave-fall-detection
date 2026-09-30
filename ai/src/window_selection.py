@@ -1,0 +1,294 @@
+"""
+Bước 2 - Lọc window chứa động tác (window đã được cắt sẵn ở image_preprocessing.py).
+
+Đây là công cụ hỗ trợ gán nhãn: máy đề xuất window chứa trọn động tác, người duyệt lại qua ảnh duyệt
+và sửa bằng window_overrides.csv. Tiêu chí nhãn: window dùng để train phải CHỨA TRỌN động tác.
+
+Cách tìm động tác = Power Burst Curve (PBC) của nhóm Amin (Villanova):
+  Wu, Zhang, Tao, Amin, IET Radar Sonar Navig. 2015; Amin và cộng sự, IEEE Signal Process. Mag. 2016;
+  công thức và ngưỡng theo Guendel (hướng dẫn: Amin), luận văn ThS Villanova 2019, arXiv:2001.01556, mục 3.2.
+  1. PBC(n) = tổng công suất (tuyến tính) của spectrogram tại frame n, bỏ dải Doppler thấp quanh 0 Hz
+     (Guendel bỏ |f| < 20 Hz ở radar 25 GHz ~ 0.12 m/s; ở đây bỏ |v| <= 0.11 m/s = 1 bin vận tốc),
+     làm mượt trung bình trượt w = 5 mẫu (như Guendel; dùng cửa sổ đối xứng để không trễ biên).
+  2. Ngưỡng = PBC_min + 3% x (PBC_max - PBC_min) của trial (Guendel: "found empirically"),
+     tức PBC chuẩn hóa min-max về [0, 1] vượt 0.03 = "đang có động tác".
+  3. Walking (hoạt động tuần hoàn, đi liên tục suốt trial): chọn MỌI window, không dùng ngưỡng.
+  4. Trial có bíp động tác (action_cue_sec):
+     - đỉnh = điểm cao nhất trong 5 s sau bíp (quy trình thu: bíp ở 4.5 s, trial 12 s);
+     - động tác = đoạn liên tục quanh đỉnh vượt ngưỡng: bắt đầu/kết thúc = lúc vượt lên/trở về dưới ngưỡng;
+     - chọn MỌI window chứa trọn [bắt đầu, kết thúc]; nếu động tác dài hơn mọi window có thể chứa
+       (vd nhặt đồ 2 pha, hoặc dính với cử động trước bíp) -> chọn window chồng lấp nhiều nhất
+       và in "DUYỆT TAY" để người duyệt quyết định (ghi vào window_overrides.csv).
+  So sánh: --rule sigma = ngưỡng trung vị + 3 x 1.4826 x MAD của đoạn trước bíp (tự đề xuất, không có nguồn
+  cùng lĩnh vực; giữ lại để báo cáo so sánh).
+Chọn thủ công: data/processed/person_<id>/window_overrides.csv (trial_id,window_ids,note), vd "0;1;2";
+để trống = bỏ cả trial.
+
+Vào : data/processed/trials.csv + windows.csv (từ image_preprocessing.py), <trial>_FULLTRIAL.npy
+Ra  : windows.csv ghi thêm cột: selected (1 = dùng train), reason, đỉnh động tác (event_time_sec),
+      bắt đầu/kết thúc (event_start_sec/event_end_sec), ngưỡng (threshold), độ cao đỉnh (peak_score)
+      + outputs/figures/window_selection/<trial>.png : ảnh duyệt (spectrogram, PBC + ngưỡng, window chọn)
+Không ghi ảnh nên chạy lại vài giây mỗi khi đổi override / cách chọn.
+
+Chạy:  python window_selection.py            (--rule sigma để so sánh)
+"""
+import sys
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding='utf-8')
+
+import argparse
+import csv
+from pathlib import Path
+
+import numpy as np
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+from signal_processing import FRAME_RATE, WINDOW_SIZE, STRIDE, velocity_axis
+from image_preprocessing import WINDOWS_FILENAME, WINDOW_FIELDS as BASE_FIELDS
+
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_PROCESSED = PROJECT_DIR / "data" / "processed"
+DEFAULT_FIG_DIR = PROJECT_DIR / "outputs" / "figures" / "window_selection"
+
+# Tìm động tác (PBC - Guendel 2019, mục 3.2)
+DC_HALF_WIDTH = 1             # bỏ bin 0 m/s và 2 bin kề (±0.11 m/s); Guendel bỏ |f| < 20 Hz (~0.12 m/s ở 25 GHz)
+SMOOTH_FRAMES = 5             # trung bình trượt w = 5 mẫu (Guendel, pt. 3.5)
+PBC_THRESHOLD = 0.03          # ngưỡng = min + 3% (max - min) (Guendel, "found empirically")
+CUE_SEARCH_SEC = 5.0          # tìm đỉnh trong 5 s sau bíp (quy trình thu 12 s, bíp ở 4.5 s)
+CONTINUOUS_ACTIVITIES = {"walking"}
+
+# Quy tắc so sánh (--rule sigma, tự đề xuất)
+N_SIGMA = 3.0                 # ngưỡng μ + 3σ
+MAD_TO_SIGMA = 1.4826         # σ = 1.4826 x MAD với phân phối chuẩn (Leys và cộng sự, 2013)
+BASELINE_START_SEC = 1.0      # đoạn tham chiếu = [1 s, bíp)
+
+SELECTION_FIELDS = ["selected", "reason", "event_time_sec", "event_start_sec", "event_end_sec",
+                    "threshold", "peak_score"]
+WINDOW_FIELDS = BASE_FIELDS + SELECTION_FIELDS
+
+
+# ---------------------------------------------------------------
+# Tìm động tác và chọn window
+# ---------------------------------------------------------------
+def power_burst_curve(doppler_columns: np.ndarray) -> np.ndarray:
+    """PBC: tổng công suất tuyến tính ngoài dải Doppler thấp theo frame, làm mượt w = 5 mẫu."""
+    center = doppler_columns.shape[1] // 2
+    moving = np.r_[0:center - DC_HALF_WIDTH, center + DC_HALF_WIDTH + 1:doppler_columns.shape[1]]
+    power = doppler_columns[:, moving].sum(axis=1)
+    half = SMOOTH_FRAMES // 2
+    return np.convolve(np.pad(power, half, mode="edge"), np.ones(SMOOTH_FRAMES) / SMOOTH_FRAMES, mode="valid")
+
+
+def detection_curve(pbc, cue_frame, rule):
+    """Đường dùng để phát hiện + ngưỡng của nó.
+
+    pbc  : PBC chuẩn hóa min-max về [0, 1], ngưỡng 0.03 (= min + 3% (max - min)).
+    sigma: PBC theo dB, ngưỡng trung vị + 3 x 1.4826 x MAD của đoạn [1 s, bíp)."""
+    if rule == "pbc":
+        return (pbc - pbc.min()) / max(pbc.max() - pbc.min(), 1e-12), PBC_THRESHOLD
+    curve = 10 * np.log10(pbc + 1e-12)
+    rest = curve[int(BASELINE_START_SEC * FRAME_RATE):cue_frame]
+    mu = float(np.median(rest))
+    return curve, mu + N_SIGMA * MAD_TO_SIGMA * float(np.median(np.abs(rest - mu)))
+
+
+def select_event_windows(curve, threshold, starts, cue_frame):
+    """Trial có bíp động tác -> (window chọn, lý do, thông tin sự kiện).
+
+    Đỉnh = điểm cao nhất trong CUE_SEARCH_SEC sau bíp. Nếu đỉnh <= ngưỡng: không có động tác.
+    Ngược lại động tác = đoạn liên tục quanh đỉnh vượt ngưỡng [bắt đầu, kết thúc];
+    chọn mọi window chứa trọn đoạn đó, không có thì chọn window chồng lấp nhiều nhất."""
+    search_end = min(len(curve), cue_frame + int(CUE_SEARCH_SEC * FRAME_RATE))
+    peak = cue_frame + int(np.argmax(curve[cue_frame:search_end]))
+    info = {"peak": peak, "onset": None, "offset": None, "threshold": threshold, "peak_score": curve[peak]}
+    if curve[peak] <= threshold:
+        return [], {k: "no_event" for k in range(len(starts))}, info
+
+    onset, offset = peak, peak
+    while onset > 0 and curve[onset - 1] > threshold:
+        onset -= 1
+    while offset < len(curve) - 1 and curve[offset + 1] > threshold:
+        offset += 1
+    info.update(onset=onset, offset=offset)
+
+    selected, reasons = [], {}
+    for k, start in enumerate(starts):
+        if start <= onset and offset < start + WINDOW_SIZE:
+            selected.append(k)
+            reasons[k] = "contains_event"
+        elif start <= offset and onset < start + WINDOW_SIZE:
+            reasons[k] = "partial_event"
+        else:
+            reasons[k] = "no_event"
+    if not selected:
+        overlap = [min(offset + 1, start + WINDOW_SIZE) - max(onset, start) for start in starts]
+        selected = [k for k in range(len(starts)) if overlap[k] == max(overlap)]
+        for k in selected:
+            reasons[k] = "max_overlap_event"
+    return selected, reasons, info
+
+
+def select_continuous_windows(curve, starts):
+    """Hoạt động tuần hoàn (walking): mọi window đều chứa động tác -> chọn tất cả."""
+    peak = int(np.argmax(curve))
+    info = {"peak": peak, "onset": None, "offset": None, "threshold": None, "peak_score": None}
+    return list(range(len(starts))), {k: "continuous" for k in range(len(starts))}, info
+
+
+def save_review_figure(doppler_columns, curve, rule, starts, selected, info, search_range, trial_id, label,
+                       out_path):
+    t_end = doppler_columns.shape[0] / FRAME_RATE
+    v = velocity_axis()
+    spec_db = 10 * np.log10(doppler_columns.T + 1e-12)
+    fig, axes = plt.subplots(3, 1, figsize=(10, 7), sharex=True, gridspec_kw={"height_ratios": [3, 1.2, 1.6]})
+    axes[0].imshow(spec_db, aspect="auto", origin="lower", cmap="viridis", extent=[0, t_end, v[0], v[-1]],
+                   vmin=np.percentile(spec_db, 1), vmax=np.percentile(spec_db, 99))
+    axes[0].set_ylabel("Velocity (m/s)")
+    axes[0].set_title(f"{trial_id} ({label}) - selected windows: {selected}")
+    axes[1].plot(np.arange(len(curve)) / FRAME_RATE, curve, color="tab:orange")
+    if info["threshold"] is not None:
+        axes[1].axhline(info["threshold"], color="gray", ls=":", lw=1)
+    if info["onset"] is not None:
+        for ax in axes:
+            ax.axvspan(info["onset"] / FRAME_RATE, (info["offset"] + 1) / FRAME_RATE, color="red", alpha=0.12, lw=0)
+    axes[1].set_ylabel("PBC (min-max)" if rule == "pbc" else "PBC (dB)")
+    if search_range is not None:
+        for ax in axes:
+            ax.axvspan(0, search_range[0] / FRAME_RATE, color="black", alpha=0.12, lw=0)
+            ax.axvspan(search_range[1] / FRAME_RATE, t_end, color="black", alpha=0.12, lw=0)
+    for ax in axes:
+        ax.axvline(info["peak"] / FRAME_RATE, color="red", ls="--", lw=1)
+    for k, start in enumerate(starts):
+        axes[2].barh(k, WINDOW_SIZE / FRAME_RATE, left=start / FRAME_RATE, height=0.7,
+                     color="tab:green" if k in selected else "lightgray")
+    axes[2].set_ylabel("Window")
+    axes[2].set_yticks(range(len(starts)))
+    axes[2].invert_yaxis()
+    axes[2].set_xlabel("Time (s)")
+    fig.tight_layout()
+    fig.savefig(str(out_path), dpi=100)
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------
+# Xử lý 1 trial
+# ---------------------------------------------------------------
+def process_trial(trial: dict, window_rows: list[dict], processed_dir: Path, overrides: dict,
+                  fig_dir: Path | None, rule: str = "pbc"):
+    """Ghi cột chọn vào window_rows (các window của trial, đã cắt ở bước 1)."""
+    trial_id = trial["trial_id"]
+    doppler_columns = np.load(processed_dir / trial["fulltrial_npy"])
+    window_rows.sort(key=lambda r: int(r["window_id"]))
+    starts = [int(r["window_id"]) * STRIDE for r in window_rows]
+
+    pbc = power_burst_curve(doppler_columns)
+    cue = trial.get("action_cue_sec") or ""
+    if trial.get("activity") in CONTINUOUS_ACTIVITIES or not cue:
+        search_range = None
+        curve, _ = detection_curve(pbc, 0, "pbc")
+        selected, reasons, info = select_continuous_windows(curve, starts)
+    else:
+        cue_frame = int(round(float(cue) * FRAME_RATE))
+        search_range = (cue_frame, min(len(pbc), cue_frame + int(CUE_SEARCH_SEC * FRAME_RATE)))
+        curve, threshold = detection_curve(pbc, cue_frame, rule)
+        selected, reasons, info = select_event_windows(curve, threshold, starts, cue_frame)
+    info["auto_reasons"] = reasons
+    if trial_id in overrides:
+        selected = overrides[trial_id]
+        reasons = {k: "manual_keep" if k in selected else "manual_drop" for k in range(len(starts))}
+
+    def fmt(value, scale=1.0):
+        return "" if value is None else round(float(value) * scale, 3)
+
+    for k, r in enumerate(window_rows):
+        r.update(selected=int(k in selected), reason=reasons.get(k, ""),
+                 event_time_sec=fmt(info["peak"], 1 / FRAME_RATE),
+                 event_start_sec=fmt(info["onset"], 1 / FRAME_RATE),
+                 event_end_sec=fmt(None if info["offset"] is None else info["offset"] + 1, 1 / FRAME_RATE),
+                 threshold=fmt(info["threshold"]), peak_score=fmt(info["peak_score"]))
+    if fig_dir is not None:
+        save_review_figure(doppler_columns, curve, rule, starts, selected, info, search_range,
+                           trial_id, trial.get("label", ""), fig_dir / f"{trial_id}.png")
+    return info, selected
+
+
+def read_csv_rows(path: Path) -> list[dict]:
+    if not path.is_file():
+        return []
+    with open(path, "r", encoding="utf-8-sig", newline="") as f:
+        return [row for row in csv.DictReader(f) if row.get("trial_id")]
+
+
+def write_csv(path: Path, rows: list[dict], fieldnames: list[str]):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Bước 2: lọc window chứa động tác")
+    parser.add_argument("--processed", type=Path, default=DEFAULT_PROCESSED, help="Thư mục dataset (đầu ra bước 1)")
+    parser.add_argument("--fig-dir", type=Path, default=DEFAULT_FIG_DIR, help="Thư mục ảnh duyệt")
+    parser.add_argument("--no-figures", action="store_true", help="Không lưu ảnh duyệt")
+    parser.add_argument("--rule", choices=("pbc", "sigma"), default="pbc",
+                        help="pbc = min + 3%% (max - min) (Guendel/Amin); sigma = μ + 3σ trước bíp (so sánh)")
+    args = parser.parse_args()
+
+    processed_dir = args.processed.resolve()
+    trials = read_csv_rows(processed_dir / "trials.csv")
+    windows = read_csv_rows(processed_dir / WINDOWS_FILENAME)
+    if not trials or not windows:
+        raise FileNotFoundError(f"Thiếu trials.csv / {WINDOWS_FILENAME} trong {processed_dir}"
+                                " - chạy image_preprocessing.py trước")
+    windows_by_trial = {}
+    for r in windows:
+        windows_by_trial.setdefault(r["trial_id"], []).append(r)
+    fig_dir = None if args.no_figures else args.fig_dir.resolve()
+    if fig_dir is not None:
+        fig_dir.mkdir(parents=True, exist_ok=True)
+
+    overrides = {}
+    for person_id in sorted({t["person_id"] for t in trials}):
+        for r in read_csv_rows(processed_dir / f"person_{person_id}" / "window_overrides.csv"):
+            overrides[r["trial_id"].strip()] = [int(x) for x in (r.get("window_ids") or "").split(";") if x.strip()]
+    unknown = sorted(set(overrides) - {t["trial_id"] for t in trials})
+    for trial_id in unknown:
+        print(f"[CẢNH BÁO] window_overrides.csv: không có trial '{trial_id}' (gõ sai tên hoặc trial đã bị exclude)")
+    print(f"{len(trials)} trial | {len(overrides) - len(unknown)} trial chọn window thủ công | quy tắc: {args.rule}")
+
+    all_rows, to_review = [], []
+    for i, trial in enumerate(trials, 1):
+        rows = windows_by_trial.get(trial["trial_id"], [])
+        info, selected = process_trial(trial, rows, processed_dir, overrides, fig_dir, args.rule)
+        all_rows += rows
+        if info["onset"] is not None:
+            on, off = info["onset"] / FRAME_RATE, (info["offset"] + 1) / FRAME_RATE
+            event = f"động tác {on:4.1f}-{off:4.1f}s"
+        elif info["peak_score"] is not None:
+            event = "không vượt ngưỡng"
+        else:
+            event = "liên tục (walking)"
+        auto = set(info["auto_reasons"].values())
+        needs_review = trial["trial_id"] not in overrides and ("max_overlap_event" in auto or auto == {"no_event"})
+        if needs_review:
+            to_review.append(trial["trial_id"])
+        flag = "  <-- DUYỆT TAY" if needs_review else ""
+        print(f"  [{i:3d}/{len(trials)}] {trial['trial_id']:32s} {event:22s} | chọn {selected}{flag}", flush=True)
+
+    write_csv(processed_dir / WINDOWS_FILENAME, all_rows, WINDOW_FIELDS)
+
+    print(f"\nHoàn tất: {len(all_rows)} window từ {len(trials)} trial -> {WINDOWS_FILENAME}")
+    for label in ("fall", "non-fall"):
+        rows = [r for r in all_rows if r["label"] == label and r["selected"]]
+        print(f"  Window được chọn ({label}): {len(rows)} từ {len({r['trial_id'] for r in rows})} trial")
+    print(f"  Chọn tay: {len(overrides) - len(unknown)} trial | cần duyệt tay: {len(to_review)} trial {to_review}")
+    print(f"  Dataset: {processed_dir.as_posix()}")
+    if fig_dir is not None:
+        print(f"  Ảnh duyệt: {fig_dir.as_posix()}")
+
+
+if __name__ == "__main__":
+    main()
