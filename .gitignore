@@ -12,7 +12,7 @@ ai/data/processed/*
 ai/data/processed/person_*/*
 !ai/data/processed/person_*/exclude.csv
 !ai/data/processed/person_*/window_overrides.csv
-
+ai/outputs/figures/
 # React Native / Expo
 node_modules/
 .expo/
