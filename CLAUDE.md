@@ -72,20 +72,16 @@ Linear probe AUC 0.765 (dữ liệu quy trình cũ 0.74; mục tiêu >= 0.85). D
 Điểm yếu: báo nhầm với ngồi xuống / đứng lên / nhặt đồ; ngã sang ngang yếu (chuyển động vuông góc tia radar); vùng xa (~2.2 m) động tác chậm rất mờ.
 Quy ước dấu vận tốc: **âm = tiến lại gần radar, dương = ra xa** (radar đặt ~1 m, hướng đối diện người).
 
-## Việc đang dở / tiếp theo
-1. **`window_selection.py` dùng Power Burst Curve (2026-09-28), CHƯA train lại**:
-   - Nguồn: Guendel (hướng dẫn Amin), luận văn ThS Villanova 2019, arXiv:2001.01556 mục 3.2 (đã đọc); PBC gốc: Wu và cộng sự IET RSN 2015, Amin và cộng sự IEEE SPM 2016 (chưa đọc bản đầy đủ).
-   - PBC = tổng công suất tuyến tính bỏ |v| <= 0.11 m/s (Guendel bỏ |f|<20 Hz ở 25 GHz ≈ 0.12 m/s), trung bình trượt 5 mẫu; ngưỡng min + 3%(max-min) của trial ("found empirically" trong luận văn);
-     đỉnh trong 5 s sau bíp; động tác = đoạn liên tục vượt ngưỡng quanh đỉnh; chọn mọi window chứa trọn, không có -> window chồng lấp nhiều nhất + in "DUYỆT TAY". Walking: mọi window.
-   - Kết quả (109 trial, đã loại nonfall_sitting_down_003): 402 window (fall 189/50 trial, non-fall 213/59); 10 trial cần duyệt tay (đoạn động tác dài: nhiễu nền > 3% ở trial yếu/xa, hoặc dính cử động trước bíp).
-   - So sánh `--rule sigma` (trung vị + 3·1.4826·MAD trước bíp, tự đề xuất, không có nguồn): 435 window, 8 trial cần duyệt tay; 93 trial cả 2 cùng tìm được: cùng đỉnh, lệch bắt đầu/kết thúc trung vị 0.2/0.3 s.
-   - Còn lại: người dùng duyệt 10 trial -> window_overrides.csv; gán tay ~20-30 trial để đo sai lệch; train lại so sánh.
-2. Thu person_2..5 (rải đều vùng gần/giữa/xa cho cả fall và non-fall, đa dạng hướng so với radar, cân nhắc tăng đếm ngược lên 5 s); sau đó đánh giá leave-one-person-out.
-3. Pipeline real-time trên Raspberry Pi (`raspberry_pi/src/*` đang rỗng).
+## Việc đang dở / tiếp theo (cập nhật 2026-10-01)
+**Trạng thái:** đã train lại với PBC + chọn tay (kết quả ở bảng trên), notebook đã Run All. Đã có 3 commit CỤC BỘ chưa push: máy không kết nối được github.com:443 (Internet khác vẫn vào được; thử 7 IP GitHub + ssh.github.com đều timeout) -> việc đầu tiên: đổi mạng (hotspot 4G) rồi `git pull` + `git push`. Bạn của người dùng làm app + hộp 3D (không dùng Claude Code) và sẽ thu person_2.. nên cần `git pull` code mới.
+1. **Pi (ưu tiên, hiện `raspberry_pi/src/*.py`, `configs/radar_config.yaml`, `requirements.txt` đều 0 byte):** chạy `python train_model.py --final specaug_sm` (checkpoints đang trống) -> phát lại .h5 -> `dsp_online.py` (dùng `signal_processing.doppler_column`, `window_to_image`) -> `inference.py` -> `alert_manager.py` (LED/buzzer, nút hủy, 4G) -> đo ms/lần suy luận, %CPU, RAM; sau đó gắn radar thật (kiểm tra rớt frame). Chốt bản tin JSON + cách gửi (HTTP/MQTT) với bạn làm app.
+2. **AI, làm song song, không chặn Pi:** train lại `--epochs 80 --out-name cv_ep80` (3/5 fold của specaug_sm chạm trần 40 epoch); chọn ngưỡng báo động trên validation (không chọn trên test); sửa phần "8. Nhận xét" trong review_model.ipynb cho khớp kết quả mới; gán tay thời điểm động tác ~20-30 trial để đo sai lệch PBC; thêm `--split loso` khi có >= 4 người.
+3. **Thu person_2..5** (mỗi người ~30-40 trial, person_id không trùng nhau; rải gần/giữa/xa, đa dạng hướng). Bíp động tác đã đổi 4.0 s. Đề xuất CHƯA làm: `--port` cho data_acquisition (hiện cố định COM7), in "Nên thu lại: ..." cuối session_report, viết `ai/HUONG_DAN_THU.md` cho bạn không dùng Claude Code.
+4. Người dùng lo KLTN nghiêng AI, thiếu phần Embedded/IoT: cần gặp GVHD hỏi tiêu chí chấm; hỏi hạn nộp/bảo vệ để chia kế hoạch theo thời gian thật.
 
 ## Quy ước làm việc
 - Giải thích rõ cơ sở/nguồn cho mọi con số và lựa chọn (bài báo, vật lý, hoặc thực nghiệm); nói thẳng khi một con số là tự chọn.
 - Kiểm chứng bằng số liệu trước khi đổi pipeline; ảnh "đẹp với mắt" không đồng nghĩa model học tốt hơn.
 - Khi sửa pipeline, xác nhận đầu ra giống hệt bản trước (so sánh .npy/csv) nếu thay đổi không nhằm đổi kết quả.
 - Không tự xóa/di chuyển dữ liệu raw; khi người dùng hỏi "chưa cần sửa" thì chỉ giải thích.
-- `.gitignore` bỏ qua ai/data/processed/ trừ exclude.csv + window_overrides.csv; các file processed/__pycache__ đã commit trước đó vẫn đang được git theo dõi (cần `git rm -r --cached` nếu muốn bỏ). Log train cũ bị ghi đè -> luôn dùng `--out-name` riêng.
+- `.gitignore` bỏ qua ai/data/processed/ trừ exclude.csv + window_overrides.csv (và ai/outputs/figures/); processed và __pycache__ đã được bỏ khỏi git (commit 5deec15). Log train cũ bị ghi đè -> luôn dùng `--out-name` riêng.

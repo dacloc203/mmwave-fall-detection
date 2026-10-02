@@ -27,10 +27,6 @@ ACTION_CUE_SEC = 4.0        # bíp báo thực hiện động tác. person_1 thu
                             # nhiều window chứa trọn hơn. Pipeline đọc action_cue_sec từng trial nên trộn được 2 mốc.
 CUE_ACTIVITIES_EXCLUDED = {"walking"}   # hoạt động liên tục: không cần bíp báo động tác
 
-# Vị trí người so với radar (ghi vào metadata để phân tích model yếu ở vùng nào)
-DISTANCES_M = ["1.0", "1.6", "2.2"]     # khớp 3 lát khoảng cách của cấu hình radar
-FACINGS = ["doi_dien", "nghieng_90", "quay_lung"]   # mặt người: đối diện radar / nghiêng 90° / quay lưng
-
 # Âm báo (tần số Hz, thời lượng ms)
 START_BEEP = (1000, 120)    # x2, cách nhau 50 ms: bắt đầu ghi
 ACTION_BEEP = (1500, 250)   # x1: thực hiện động tác
@@ -49,7 +45,6 @@ METADATA_FIELDS = [
     "trial_id", "person_id", "label", "posture", "direction",
     "activity", "record_start_iso", "record_duration_sec", "h5_filename",
     "frame_count", "expected_frame_count", "action_cue_sec", "note",
-    "distance_m", "facing",
 ]
 
 
@@ -206,23 +201,11 @@ def choose_from_list(options, prompt, default=None):
         print(f"  Không hợp lệ, nhập số từ 0 đến {len(options) - 1}.")
 
 
-LAST_POSITION = {"distance_m": None, "facing": None}
-
-
-def ask_position() -> dict:
-    """Vị trí người so với radar cho trial này; Enter = giữ như trial trước."""
-    LAST_POSITION["distance_m"] = choose_from_list(DISTANCES_M, "-- Khoảng cách tới radar (m) --",
-                                                   LAST_POSITION["distance_m"])
-    LAST_POSITION["facing"] = choose_from_list(FACINGS, "-- Hướng mặt so với radar --", LAST_POSITION["facing"])
-    return dict(LAST_POSITION)
-
-
 def run_fall_trial(client, out_dir: str, person_id: str, csv_path: str):
     posture_direction = choose_from_list(
         [f"{p}_{d}" for p, d in FALL_TYPES], "\n-- Chọn kiểu ngã --"
     )
     posture, direction = posture_direction.split("_", 1)
-    position = ask_position()
 
     prefix = f"fall_{posture}_{direction}"
     idx = next_trial_index(csv_path, prefix)
@@ -256,13 +239,11 @@ def run_fall_trial(client, out_dir: str, person_id: str, csv_path: str):
         "expected_frame_count": expected_frame_count,
         "action_cue_sec": ACTION_CUE_SEC,
         "note": note,
-        **position,
     })
 
 
 def run_nonfall_trial(client, out_dir: str, person_id: str, csv_path: str):
     activity = choose_from_list(NONFALL_ACTIVITIES, "\n-- Chọn hoạt động non-fall --")
-    position = ask_position()
     action_cue_sec = None if activity in CUE_ACTIVITIES_EXCLUDED else ACTION_CUE_SEC
 
     prefix = f"nonfall_{activity}"
@@ -301,7 +282,6 @@ def run_nonfall_trial(client, out_dir: str, person_id: str, csv_path: str):
         "expected_frame_count": expected_frame_count,
         "action_cue_sec": "" if action_cue_sec is None else action_cue_sec,
         "note": note,
-        **position,
     })
 
 
