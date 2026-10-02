@@ -1,9 +1,8 @@
 export const colors = {
-  success: '#32D74B', // Xanh lá - Bình thường
-  danger: '#FF453A',  // Đỏ - Có sự cố/Té ngã
-  warning: '#FFD60A', // Vàng - Dùng SIM dự phòng
-  text: '#FFFFFF',
-  textSecondary: '#EBEBF5',
-  glassBackground: 'rgba(0, 0, 0, 0.4)',
-  glassBorder: 'rgba(255, 255, 255, 0.2)',
+  success: '#3459c7', // Xanh lá
+  danger: '#FF3B30',  // Đỏ
+  warning: '#FF9500', // Cam vàng (đậm hơn để dễ đọc trên nền sáng)
+  text: '#1C1C1E',    // Chữ màu đen xám
+  textSecondary: '#8E8E93', // Chữ phụ màu xám nhạt
+  glassBorder: 'rgba(255, 255, 255, 0.5)',
 };
