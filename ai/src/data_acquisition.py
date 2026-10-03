@@ -13,7 +13,7 @@ except ImportError:                                  # Linux/RPi: không có win
 # =================================================================
 # 0. THAM SỐ CỐ ĐỊNH 
 # =================================================================
-SERIAL_PORT = "COM7"          # Linux: "/dev/ttyUSB0"
+SERIAL_PORT = "COM12"          # Linux: "/dev/ttyUSB0"
 BAUDRATE = 115200
 
 DATA_ROOT = os.path.abspath(
