@@ -21,7 +21,7 @@ Cách tìm động tác = Power Burst Curve (PBC) của nhóm Amin (Villanova):
        và in "DUYỆT TAY" để người duyệt quyết định (ghi vào window_overrides.csv).
   So sánh: --rule sigma = ngưỡng trung vị + 3 x 1.4826 x MAD của đoạn trước bíp (tự đề xuất, không có nguồn
   cùng lĩnh vực; giữ lại để báo cáo so sánh).
-Chọn thủ công: data/processed/person_<id>/window_overrides.csv (trial_id,window_ids,note), vd "0;1;2";
+Chọn thủ công: data/processed/person_<id>/window_overrides.csv (trial_id,window_ids,note; khóa theo person_<id> của thư mục chứa file), vd "0;1;2";
 để trống = bỏ cả trial.
 
 Vào : data/processed/trials.csv + windows.csv (từ image_preprocessing.py), <trial>_FULLTRIAL.npy
@@ -168,6 +168,7 @@ def save_review_figure(doppler_columns, curve, rule, starts, selected, info, sea
     axes[2].invert_yaxis()
     axes[2].set_xlabel("Time (s)")
     fig.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(str(out_path), dpi=100)
     plt.close(fig)
 
@@ -179,6 +180,7 @@ def process_trial(trial: dict, window_rows: list[dict], processed_dir: Path, ove
                   fig_dir: Path | None, rule: str = "pbc"):
     """Ghi cột chọn vào window_rows (các window của trial, đã cắt ở bước 1)."""
     trial_id = trial["trial_id"]
+    key = (trial["person_id"], trial_id)          # trial_id chỉ duy nhất trong từng person
     doppler_columns = np.load(processed_dir / trial["fulltrial_npy"])
     window_rows.sort(key=lambda r: int(r["window_id"]))
     starts = [int(r["window_id"]) * STRIDE for r in window_rows]
@@ -195,8 +197,8 @@ def process_trial(trial: dict, window_rows: list[dict], processed_dir: Path, ove
         curve, threshold = detection_curve(pbc, cue_frame, rule)
         selected, reasons, info = select_event_windows(curve, threshold, starts, cue_frame)
     info["auto_reasons"] = reasons
-    if trial_id in overrides:
-        selected = overrides[trial_id]
+    if key in overrides:
+        selected = overrides[key]
         reasons = {k: "manual_keep" if k in selected else "manual_drop" for k in range(len(starts))}
 
     def fmt(value, scale=1.0):
@@ -210,7 +212,8 @@ def process_trial(trial: dict, window_rows: list[dict], processed_dir: Path, ove
                  threshold=fmt(info["threshold"]), peak_score=fmt(info["peak_score"]))
     if fig_dir is not None:
         save_review_figure(doppler_columns, curve, rule, starts, selected, info, search_range,
-                           trial_id, trial.get("label", ""), fig_dir / f"{trial_id}.png")
+                           trial_id, trial.get("label", ""),
+                           fig_dir / f"person_{trial['person_id']}" / f"{trial_id}.png")
     return info, selected
 
 
@@ -245,7 +248,7 @@ def main():
                                 " - chạy image_preprocessing.py trước")
     windows_by_trial = {}
     for r in windows:
-        windows_by_trial.setdefault(r["trial_id"], []).append(r)
+        windows_by_trial.setdefault((r["person_id"], r["trial_id"]), []).append(r)
     fig_dir = None if args.no_figures else args.fig_dir.resolve()
     if fig_dir is not None:
         fig_dir.mkdir(parents=True, exist_ok=True)
@@ -253,15 +256,15 @@ def main():
     overrides = {}
     for person_id in sorted({t["person_id"] for t in trials}):
         for r in read_csv_rows(processed_dir / f"person_{person_id}" / "window_overrides.csv"):
-            overrides[r["trial_id"].strip()] = [int(x) for x in (r.get("window_ids") or "").split(";") if x.strip()]
-    unknown = sorted(set(overrides) - {t["trial_id"] for t in trials})
-    for trial_id in unknown:
-        print(f"[CẢNH BÁO] window_overrides.csv: không có trial '{trial_id}' (gõ sai tên hoặc trial đã bị exclude)")
+            overrides[(person_id, r["trial_id"].strip())] = [int(x) for x in (r.get("window_ids") or "").split(";") if x.strip()]
+    unknown = sorted(set(overrides) - {(t["person_id"], t["trial_id"]) for t in trials})
+    for person_id, trial_id in unknown:
+        print(f"[CẢNH BÁO] person_{person_id}/window_overrides.csv: không có trial '{trial_id}' (gõ sai tên hoặc trial đã bị exclude)")
     print(f"{len(trials)} trial | {len(overrides) - len(unknown)} trial chọn window thủ công | quy tắc: {args.rule}")
 
     all_rows, to_review = [], []
     for i, trial in enumerate(trials, 1):
-        rows = windows_by_trial.get(trial["trial_id"], [])
+        rows = windows_by_trial.get((trial["person_id"], trial["trial_id"]), [])
         info, selected = process_trial(trial, rows, processed_dir, overrides, fig_dir, args.rule)
         all_rows += rows
         if info["onset"] is not None:
@@ -272,18 +275,18 @@ def main():
         else:
             event = "liên tục (walking)"
         auto = set(info["auto_reasons"].values())
-        needs_review = trial["trial_id"] not in overrides and ("max_overlap_event" in auto or auto == {"no_event"})
+        needs_review = (trial["person_id"], trial["trial_id"]) not in overrides and ("max_overlap_event" in auto or auto == {"no_event"})
         if needs_review:
-            to_review.append(trial["trial_id"])
+            to_review.append(f"p{trial['person_id']}/{trial['trial_id']}")
         flag = "  <-- DUYỆT TAY" if needs_review else ""
-        print(f"  [{i:3d}/{len(trials)}] {trial['trial_id']:32s} {event:22s} | chọn {selected}{flag}", flush=True)
+        print(f"  [{i:3d}/{len(trials)}] p{trial['person_id']} {trial['trial_id']:32s} {event:22s} | chọn {selected}{flag}", flush=True)
 
     write_csv(processed_dir / WINDOWS_FILENAME, all_rows, WINDOW_FIELDS)
 
     print(f"\nHoàn tất: {len(all_rows)} window từ {len(trials)} trial -> {WINDOWS_FILENAME}")
     for label in ("fall", "non-fall"):
         rows = [r for r in all_rows if r["label"] == label and r["selected"]]
-        print(f"  Window được chọn ({label}): {len(rows)} từ {len({r['trial_id'] for r in rows})} trial")
+        print(f"  Window được chọn ({label}): {len(rows)} từ {len({(r['person_id'], r['trial_id']) for r in rows})} trial")
     print(f"  Chọn tay: {len(overrides) - len(unknown)} trial | cần duyệt tay: {len(to_review)} trial {to_review}")
     print(f"  Dataset: {processed_dir.as_posix()}")
     if fig_dir is not None:

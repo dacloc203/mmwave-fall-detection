@@ -1,0 +1,15 @@
+{
+  "baseline": {
+    "accuracy": "0.763 ± 0.061",
+    "precision": "0.806 ± 0.166",
+    "recall": "0.773 ± 0.218",
+    "f1": "0.758 ± 0.084",
+    "fall_detected": 133,
+    "n_fall_trials": 152,
+    "fall_detection_rate": 0.875,
+    "median_latency_sec": 1.7000000000000002,
+    "nonfall_trials_with_alarm": 73,
+    "n_nonfall_trials": 158,
+    "falls_with_early_alarm": 6
+  }
+}

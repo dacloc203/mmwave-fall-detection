@@ -3,7 +3,7 @@ Huấn luyện MobileNetV2 phát hiện ngã (fall / non-fall) trên spectrogram
 
 Hai cấu hình:
   baseline    : MobileNetV2 pretrained (ImageNet), fine-tune 4 block cuối, không tăng cường dữ liệu
-  specaug_sm  : như trên + SpecAugment chính sách SM (Park và cộng sự, Interspeech 2019)
+  radar_specaug : như trên + RadarSpecAugment (She, Lou, Ye, IEEE Sensors Letters 2021): frequency disturbance + frequency shift
 
 Đánh giá: 5-fold cross-validation theo trial (StratifiedGroupKFold, phân tầng theo loại hoạt động),
 20% trial train làm validation để dừng sớm; kết quả gồm chỉ số theo window (window được chọn của trial
@@ -15,9 +15,9 @@ Model cuối  : ai/outputs/checkpoints/mobilenet_v2_<cấu hình>.pt
 
 Chạy (trong thư mục ai/notebooks):
   python train_model.py                          # cross-validation cả 2 cấu hình (~1.5-2 giờ CPU)
-  python train_model.py --experiments specaug_sm # chỉ 1 cấu hình
-  python train_model.py --final specaug_sm       # huấn luyện model cuối trên toàn bộ dữ liệu
-Notebook review_model.ipynb import file này để dùng lại dataset / SpecAugment / hàm đánh giá, không huấn luyện lại.
+  python train_model.py --experiments radar_specaug # chỉ 1 cấu hình
+  python train_model.py --final radar_specaug    # huấn luyện model cuối trên toàn bộ dữ liệu
+Notebook review_model.ipynb import file này để dùng lại dataset / augmentation / hàm đánh giá, không huấn luyện lại.
 """
 import sys
 if hasattr(sys.stdout, "reconfigure"):
@@ -29,6 +29,7 @@ import json
 import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pandas as pd
 import torch
@@ -59,7 +60,8 @@ CONFIG = {
     "unfreeze_last": 4,     # số block cuối của MobileNetV2 được fine-tune
     "val_fraction": 0.2,    # tỉ lệ trial train dùng làm validation
 }
-EXPERIMENTS = {"baseline": False, "specaug_sm": True}   # tên cấu hình -> có dùng SpecAugment không
+EXPERIMENTS = {"baseline": None, "radar_specaug": "radar_specaug"}   # cấu hình -> augmentation (AUGMENTATIONS)
+DEFAULT_EXPERIMENTS = ["baseline", "radar_specaug"]
 RESULT_KEYS = ("fold_metrics", "histories", "stream_probs")
 
 
@@ -73,13 +75,17 @@ def load_metadata(processed_dir: Path = PROCESSED_DIR):
     trials: 1 dòng/trial với nhãn, loại hoạt động và thời điểm động tác.
     """
     all_windows = pd.read_csv(processed_dir / "windows.csv")
+    # trial_id gốc (vd fall_standing_forward_001) chỉ duy nhất trong từng person -> giữ ở trial_name,
+    # còn trial_id (khóa chung cho chia fold, gộp bảng, real-time) = p<person_id>_<trial_name>
+    all_windows["trial_name"] = all_windows["trial_id"]
+    all_windows["trial_id"] = "p" + all_windows["person_id"].astype(str) + "_" + all_windows["trial_name"]
     all_windows["label_id"] = (all_windows["label"] == "fall").astype(int)
     all_windows["npy_file"] = all_windows["npy_path"].map(lambda p: str(processed_dir / p))
     selected = all_windows[all_windows["selected"] == 1].reset_index(drop=True)
     trials = all_windows.groupby("trial_id", as_index=False).agg(
-        label=("label", "first"), label_id=("label_id", "first"), n_windows=("window_id", "size"),
-        event_time_sec=("event_time_sec", "first"))
-    trials["activity_type"] = trials["trial_id"].str.rsplit("_", n=1).str[0]
+        person_id=("person_id", "first"), trial_name=("trial_name", "first"), label=("label", "first"),
+        label_id=("label_id", "first"), n_windows=("window_id", "size"), event_time_sec=("event_time_sec", "first"))
+    trials["activity_type"] = trials["trial_name"].str.rsplit("_", n=1).str[0]
     return all_windows, selected, trials
 
 
@@ -88,42 +94,107 @@ def selected_predictions(stream_probs: pd.DataFrame, selected: pd.DataFrame) -> 
     return stream_probs.merge(selected[["trial_id", "window_id"]], on=["trial_id", "window_id"])
 
 
-# SpecAugment (Park và cộng sự, 2019), chính sách SM (Bảng 1): W=40, F=15, mF=2, T=70, p=0.2, mT=2
-# trên spectrogram 80 kênh. Quy đổi sang spectrogram micro-Doppler 64 bin vận tốc x 64 frame:
-#   F = 15/80 * 64 = 12 bin;  độ rộng mặt nạ thời gian <= min(T, p * tau) = min(70, 0.2 * 64) = 12 frame.
-# Không dùng time warping (W=40 quá lớn so với window 64 frame). Vùng che = giá trị trung bình ảnh.
 NATIVE_SIZE = 64                                   # ảnh .npy 224 px được resize từ 64 x 64
-SPECAUG_SM = {"F": round(15 / 80 * 64), "mF": 2, "T": 70, "p": 0.2, "mT": 2}
-
-
-def spec_augment(image: np.ndarray, rng, policy: dict = SPECAUG_SM) -> np.ndarray:
-    """Che tần số + che thời gian theo định nghĩa SpecAugment (tính theo đơn vị bin/frame gốc)."""
-    out = image.copy()
-    fill = image.mean()
-    nu = tau = NATIVE_SIZE
-    sr, sc = image.shape[0] / nu, image.shape[1] / tau
-    for _ in range(policy["mF"]):
-        f = rng.integers(0, policy["F"] + 1)                    # f ~ U[0, F]
-        f0 = rng.integers(0, nu - f)                            # f0 ~ U[0, nu - f)
-        out[int(f0 * sr):int((f0 + f) * sr), :] = fill
-    max_t = min(policy["T"], int(policy["p"] * tau))
-    for _ in range(policy["mT"]):
-        t = rng.integers(0, max_t + 1)                          # t ~ U[0, min(T, p*tau)]
-        t0 = rng.integers(0, tau - t)                           # t0 ~ U[0, tau - t)
-        out[:, int(t0 * sc):int((t0 + t) * sc)] = fill
-    return out
 
 
 IMAGENET_MEAN = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
 IMAGENET_STD = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
 
 
-class SpectrogramDataset(Dataset):
-    """Ảnh .npy xám [0,1] 224x224 -> 3 kênh, chuẩn hóa ImageNet. specaugment=True chỉ dùng cho tập train."""
+# RadarSpecAugment (She, Lou, Ye, IEEE Sensors Letters 2021): 3 phép trên spectrogram micro-Doppler giữ động học -
+# time shift, frequency disturbance, frequency shift. Ở đây dùng 2 phép về tần số (vận tốc); time shift đã có sẵn
+# qua các window trượt 1 s (cùng một động tác nằm ở nhiều vị trí khác nhau trong window).
+# Bài gốc: mỗi mẫu train có 50% xác suất được augment, mỗi phép có 50% xác suất tác dụng. Các số R, p, n của bài gắn với
+# radar 24 GHz của họ (R2 = 15, R3 = 10 bin, p = 0.3); n (số điểm mạnh nhất) bài không nêu trong phần đã đọc.
+# Các số dưới đây là TỰ CHỌN: R_shift = 2 bin (0.22 m/s), R_dist = 3 bin (giữ tỉ lệ R2/R3 = 1.5 của bài),
+# p_point = 0.3 như bài, top_frac = 5% điểm sáng nhất.
+RADAR_SPECAUG = {"p_sample": 0.5, "p_method": 0.5, "R_shift": 2, "R_dist": 3, "p_point": 0.3, "top_frac": 0.05}
+_ZERO_ROW = 31   # hàng của bin 0 m/s trong ảnh 64 x 64 (fftshift: bin 32; flipud: hàng 63 - 32 = 31), xem signal_processing
 
-    def __init__(self, frame: pd.DataFrame, specaugment: bool = False):
+
+def _to_native(image: np.ndarray) -> np.ndarray:
+    """Ảnh 224 (resize bicubic từ 64 x 64) -> lưới gốc 64 x 64, để dịch đúng số nguyên bin vận tốc."""
+    return cv2.resize(image.astype(np.float32), (NATIVE_SIZE, NATIVE_SIZE), interpolation=cv2.INTER_AREA)
+
+
+def _to_image(native: np.ndarray, size: int) -> np.ndarray:
+    """Lưới 64 x 64 -> ảnh size x size, cùng phép resize bicubic với signal_processing.window_to_image."""
+    return np.clip(cv2.resize(native, (size, size), interpolation=cv2.INTER_CUBIC), 0.0, 1.0)
+
+
+def freq_shift_native(x: np.ndarray, direction: int, bins: int) -> np.ndarray:
+    """Frequency shift trên lưới 64 x 64: nửa vận tốc dương (phía trên) dịch lên, nửa âm dịch xuống `bins` bin khi
+    direction = +1 (nhanh hơn); ngược lại khi -1 (chậm hơn). Dấu vận tốc giữ nguyên, dải 0 m/s đứng yên.
+    Vùng trống điền trung vị ảnh; điểm bị đẩy qua 0 m/s gộp vào dải 0 bằng max (bài gốc cộng dồn, max giữ ảnh trong [0, 1])."""
+    if bins == 0:
+        return x.copy()
+    z = _ZERO_ROW
+    fill = float(np.median(x))
+    out = x.copy()
+    pos, neg = x[:z], x[z + 1:]
+    new_pos, new_neg = np.full_like(pos, fill), np.full_like(neg, fill)
+    if direction > 0:
+        new_pos[:len(pos) - bins] = pos[bins:]
+        new_neg[bins:] = neg[:len(neg) - bins]
+    else:
+        new_pos[bins:] = pos[:len(pos) - bins]
+        new_neg[:len(neg) - bins] = neg[bins:]
+        overflow = np.maximum(pos[len(pos) - bins:].max(axis=0), neg[:bins].max(axis=0))
+        out[z] = np.maximum(out[z], overflow)
+    out[:z], out[z + 1:] = new_pos, new_neg
+    return out
+
+
+def freq_disturb_native(x: np.ndarray, rng, R: int, p: float, top_frac: float) -> np.ndarray:
+    """Frequency disturbance (mục II-B của bài): lấy n điểm mạnh nhất, mỗi điểm với xác suất p được dời r bin theo trục
+    vận tốc (r ~ U{0..R}, hướng ngẫu nhiên, chọn 1 lần cho cả mẫu - đọc theo nghĩa đen của bài), cộng giá trị
+    của nó vào vị trí mới (điểm gốc vẫn giữ nguyên, như phương trình (2) của bài). Cột thời gian giữ nguyên."""
+    out = x.copy()
+    n = max(1, int(round(top_frac * x.size)))
+    rows, cols = np.unravel_index(np.argpartition(x.ravel(), -n)[-n:], x.shape)
+    offset = int(rng.integers(0, R + 1)) * int(rng.choice([-1, 1]))
+    chosen = (rng.random(n) < p) & (rows + offset >= 0) & (rows + offset < x.shape[0])
+    np.add.at(out, (rows[chosen] + offset, cols[chosen]), x[rows[chosen], cols[chosen]])
+    return np.clip(out, 0.0, 1.0)
+
+
+def freq_shift(image: np.ndarray, rng, policy: dict = RADAR_SPECAUG, direction: int = None, bins: int = None):
+    """Frequency shift cho ảnh 224 (để xem / dùng riêng). bins ~ U{0..R_shift}, direction ~ {-1, +1} nếu không chỉ định."""
+    direction = int(rng.choice([-1, 1])) if direction is None else direction
+    bins = int(rng.integers(0, policy["R_shift"] + 1)) if bins is None else bins
+    return _to_image(freq_shift_native(_to_native(image), direction, bins), image.shape[0])
+
+
+def freq_disturb(image: np.ndarray, rng, policy: dict = RADAR_SPECAUG):
+    """Frequency disturbance cho ảnh 224 (để xem / dùng riêng)."""
+    x = freq_disturb_native(_to_native(image), rng, policy["R_dist"], policy["p_point"], policy["top_frac"])
+    return _to_image(x, image.shape[0])
+
+
+def radar_specaugment(image: np.ndarray, rng, policy: dict = RADAR_SPECAUG) -> np.ndarray:
+    """RadarSpecAugment (hai phép về tần số): 50% mẫu được augment; trong đó mỗi phép tác dụng với xác suất 50%."""
+    if rng.random() >= policy["p_sample"]:
+        return image
+    x = _to_native(image)
+    applied = False
+    if rng.random() < policy["p_method"]:
+        x = freq_disturb_native(x, rng, policy["R_dist"], policy["p_point"], policy["top_frac"])
+        applied = True
+    if rng.random() < policy["p_method"]:
+        x = freq_shift_native(x, int(rng.choice([-1, 1])), int(rng.integers(0, policy["R_shift"] + 1)))
+        applied = True
+    return _to_image(x, image.shape[0]) if applied else image
+
+
+AUGMENTATIONS = {"radar_specaug": radar_specaugment}
+
+
+class SpectrogramDataset(Dataset):
+    """Ảnh .npy xám [0,1] 224x224 -> 3 kênh, chuẩn hóa ImageNet. augmentation (tên trong AUGMENTATIONS) chỉ dùng cho tập train."""
+
+    def __init__(self, frame: pd.DataFrame, augmentation: str = None):
         self.frame = frame.reset_index(drop=True)
-        self.specaugment = specaugment
+        self.augment = AUGMENTATIONS[augmentation] if augmentation else None
         self.rng = np.random.default_rng(np.random.randint(2 ** 31))
 
     def __len__(self):
@@ -132,8 +203,8 @@ class SpectrogramDataset(Dataset):
     def __getitem__(self, index):
         row = self.frame.iloc[index]
         image = np.load(row["npy_file"]).astype(np.float32)
-        if self.specaugment:
-            image = spec_augment(image, self.rng)
+        if self.augment:
+            image = self.augment(image, self.rng)
         x = torch.from_numpy(np.ascontiguousarray(image)).unsqueeze(0).repeat(3, 1, 1)
         return (x - IMAGENET_MEAN) / IMAGENET_STD, torch.tensor(row["label_id"], dtype=torch.long)
 
@@ -154,6 +225,35 @@ def split_train_val(train_trials: list, trials: pd.DataFrame, fraction: float, s
         ids = group["trial_id"].to_numpy()
         val += rng.choice(ids, size=max(1, int(round(len(ids) * fraction))), replace=False).tolist()
     return [t for t in train_trials if t not in val], val
+
+
+def build_split(trials: pd.DataFrame, selected: pd.DataFrame, mode: str = "cv",
+                n_splits: int = CONFIG["n_splits"], seed: int = CONFIG["seed"],
+                val_fraction: float = CONFIG["val_fraction"]) -> pd.DataFrame:
+    """Bảng chia dữ liệu: 1 dòng / (fold, trial) với cột role = train | val | test.
+
+    mode "cv"  : n_splits-fold theo trial (make_folds), val = 20% trial train (split_train_val).
+    mode "loso": leave-one-person-out - mỗi fold test = mọi trial của 1 người, train/val từ những người còn lại.
+    Đây là nguồn DUY NHẤT cho việc chia: cross_validate đọc đúng bảng này, notebook chỉ hiển thị nó.
+    """
+    if mode == "cv":
+        folds = make_folds(trials, n_splits, seed)
+    elif mode == "loso":
+        folds = [(trials.loc[trials["person_id"] != p, "trial_id"].tolist(),
+                  trials.loc[trials["person_id"] == p, "trial_id"].tolist())
+                 for p in sorted(trials["person_id"].unique())]
+    else:
+        raise ValueError(f"mode phải là 'cv' hoặc 'loso', nhận {mode!r}")
+    rows = []
+    for fold, (train_trials, test_trials) in enumerate(folds):
+        fit, val = split_train_val(train_trials, trials, val_fraction, seed + fold)
+        for role, ids in (("train", fit), ("val", val), ("test", test_trials)):
+            rows += [{"fold": fold, "role": role, "trial_id": t} for t in ids]
+    n_selected = selected.groupby("trial_id").size().rename("n_selected_windows")
+    info = trials[["trial_id", "person_id", "label", "activity_type"]].merge(n_selected, on="trial_id", how="left")
+    split = pd.DataFrame(rows).merge(info, on="trial_id")
+    split["n_selected_windows"] = split["n_selected_windows"].fillna(0).astype(int)
+    return split
 
 
 # ---------------------------------------------------------------
@@ -197,9 +297,9 @@ def run_epoch(model, loader, criterion, optimizer=None):
     return total_loss / len(loader.dataset), np.array(labels), np.array(probs)
 
 
-def train_one_fold(train_df, val_df, specaugment: bool, log_prefix: str = ""):
+def train_one_fold(train_df, val_df, augmentation: str = None, log_prefix: str = ""):
     """Huấn luyện với dừng sớm theo val loss; in log từng epoch. Trả về (model tốt nhất, lịch sử, epoch tốt nhất)."""
-    train_loader = DataLoader(SpectrogramDataset(train_df, specaugment), batch_size=CONFIG["batch_size"], shuffle=True)
+    train_loader = DataLoader(SpectrogramDataset(train_df, augmentation), batch_size=CONFIG["batch_size"], shuffle=True)
     val_loader = DataLoader(SpectrogramDataset(val_df), batch_size=CONFIG["batch_size"])
     model = build_model()
     criterion = nn.CrossEntropyLoss()
@@ -234,21 +334,25 @@ def predict(model, frame: pd.DataFrame) -> np.ndarray:
     return np.concatenate([torch.softmax(model(x.to(DEVICE)), 1)[:, 1].cpu().numpy() for x, _ in loader])
 
 
-def cross_validate(name: str, specaugment: bool) -> dict:
-    """5-fold CV theo trial cho 1 cấu hình; trả về dict các bảng kết quả (RESULT_KEYS)."""
+def cross_validate(name: str, augmentation: str, split: pd.DataFrame = None) -> dict:
+    """Huấn luyện + đánh giá theo bảng chia `split` (build_split) cho 1 cấu hình; trả về dict các bảng (RESULT_KEYS)."""
     torch.manual_seed(CONFIG["seed"])
     np.random.seed(CONFIG["seed"])
     all_windows, selected, trials = load_metadata()
     results = {key: [] for key in RESULT_KEYS}
-    for fold, (train_trials, test_trials) in enumerate(make_folds(trials, CONFIG["n_splits"], CONFIG["seed"])):
-        fit_trials, val_trials = split_train_val(train_trials, trials, CONFIG["val_fraction"], CONFIG["seed"] + fold)
+    if split is None:
+        split = build_split(trials, selected)
+    for fold in sorted(split["fold"].unique()):
+        in_fold = split[split["fold"] == fold]
+        fit_trials, val_trials, test_trials = (in_fold.loc[in_fold["role"] == r, "trial_id"].tolist()
+                                               for r in ("train", "val", "test"))
         fit_df = selected[selected["trial_id"].isin(fit_trials)]
         val_df = selected[selected["trial_id"].isin(val_trials)]
         test_df = selected[selected["trial_id"].isin(test_trials)]
         print(f"\n[{name}] fold {fold}: train {len(fit_df)} / val {len(val_df)} / test {len(test_df)} window "
               f"({len(fit_trials)} / {len(val_trials)} / {len(test_trials)} trial)", flush=True)
         start = time.time()
-        model, history, best_epoch = train_one_fold(fit_df, val_df, specaugment, log_prefix=f"  [{name} f{fold}] ")
+        model, history, best_epoch = train_one_fold(fit_df, val_df, augmentation, log_prefix=f"  [{name} f{fold}] ")
 
         stream_df = all_windows[all_windows["trial_id"].isin(test_trials)]
         stream = stream_df[["trial_id", "window_id", "label_id"]].assign(prob=predict(model, stream_df), fold=fold)
@@ -343,10 +447,14 @@ def train_final(name: str, threshold: float = 0.5, consecutive: int = 2) -> Path
 
 def main():
     parser = argparse.ArgumentParser(description="Huấn luyện MobileNetV2 phát hiện ngã (cross-validation theo trial)")
-    parser.add_argument("--experiments", nargs="+", default=list(EXPERIMENTS), choices=list(EXPERIMENTS))
+    parser.add_argument("--experiments", nargs="+", default=DEFAULT_EXPERIMENTS, choices=list(EXPERIMENTS))
     parser.add_argument("--epochs", type=int, default=CONFIG["epochs"])
     parser.add_argument("--patience", type=int, default=CONFIG["patience"])
     parser.add_argument("--out-name", default="cv_specaug", help="Thư mục kết quả trong outputs/logs/")
+    parser.add_argument("--split", choices=("cv", "loso"), default="cv",
+                        help="cv = 5-fold theo trial; loso = leave-one-person-out (mỗi fold test 1 người)")
+    parser.add_argument("--split-only", action="store_true",
+                        help="Chỉ ghi split.csv (bảng chia train/val/test) rồi thoát, không huấn luyện")
     parser.add_argument("--final", choices=list(EXPERIMENTS), default=None,
                         help="Huấn luyện model cuối trên toàn bộ dữ liệu cho cấu hình này (bỏ qua cross-validation)")
     args = parser.parse_args()
@@ -359,11 +467,16 @@ def main():
 
     out_dir = LOGS_DIR / args.out_name
     out_dir.mkdir(parents=True, exist_ok=True)
-    _, _, trials = load_metadata()
+    _, selected, trials = load_metadata()
+    split = build_split(trials, selected, args.split)
+    split.to_csv(out_dir / "split.csv", index=False)
+    print(f"Chế độ chia: {args.split} | bảng chia: {out_dir / 'split.csv'}", flush=True)
+    if args.split_only:
+        return
     summary = {}
     for name in args.experiments:
-        print(f"\n=== {name} (SpecAugment: {EXPERIMENTS[name]}) ===", flush=True)
-        results = cross_validate(name, EXPERIMENTS[name])
+        print(f"\n=== {name} (augmentation: {EXPERIMENTS[name]}) ===", flush=True)
+        results = cross_validate(name, EXPERIMENTS[name], split)
         for key, frame in results.items():
             frame.to_csv(out_dir / f"{name}_{key}.csv", index=False)
         fm = results["fold_metrics"]

@@ -1,0 +1,15 @@
+{
+  "radar_specaug": {
+    "accuracy": "0.781 ± 0.066",
+    "precision": "0.804 ± 0.175",
+    "recall": "0.813 ± 0.161",
+    "f1": "0.786 ± 0.060",
+    "fall_detected": 134,
+    "n_fall_trials": 152,
+    "fall_detection_rate": 0.881578947368421,
+    "median_latency_sec": 1.8500000000000005,
+    "nonfall_trials_with_alarm": 70,
+    "n_nonfall_trials": 158,
+    "falls_with_early_alarm": 1
+  }
+}

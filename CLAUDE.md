@@ -13,15 +13,16 @@ ai/src/
   image_preprocessing.py BƯỚC 1: .h5 -> <trial>_FULLTRIAL.npy/.png + cắt MỌI window <trial>_spec_000k.npy/.png (6/trial) + trials.csv, windows.csv (chưa lọc)
   window_selection.py    BƯỚC 2: CHỈ lọc (không ghi ảnh, vài giây): PBC tìm động tác -> ghi cột selected/reason vào windows.csv + ảnh duyệt outputs/figures/window_selection/
 ai/notebooks/
-  train_model.py         huấn luyện (chạy terminal, chạy nền được), là thư viện dùng chung (dataset, SpecAugment, CV, đánh giá real-time)
-  review_model.ipynb     CHỈ xem/đánh giá (import train_model), có linear probe; KHÔNG chứa code train
+  train_model.py         huấn luyện (chạy terminal, chạy nền được), là thư viện dùng chung (dataset, augmentation, CV, đánh giá real-time)
+  review_model.ipynb     CHỈ xem/đánh giá (import train_model): dữ liệu + cách chia, minh họa augmentation, linear probe, đường loss, kết quả theo window/real-time/loại động tác; KHÔNG chứa code train; đổi `RESULTS_NAME` để chọn thư mục kết quả
 ai/data/raw/person_<id>/  CHỈ dữ liệu thu: <trial>.h5 + metadata.csv (từ data_acquisition)
 ai/data/processed/person_<id>/  exclude.csv (trial hỏng, ghi tay), window_overrides.csv (trial_id,window_ids,note - chọn window tay); ĐỪNG xóa cả thư mục processed khi chạy lại
 ai/data/processed/        trials.csv (1 dòng/trial), windows.csv (1 dòng/window, cột selected=1 -> dùng train), person_<id>/<trial>/...
-ai/outputs/logs/cv_specaug/  <cấu hình>_{fold_metrics,histories,stream_probs}.csv + summary.json
-ai/outputs/checkpoints/      model cuối (python train_model.py --final specaug_sm)
+ai/outputs/logs/<out-name>/  split.csv + <cấu hình>_{fold_metrics,histories,stream_probs}.csv + summary.json (loso_3p: baseline; loso_radar_specaug: radar_specaug)
+ai/outputs/checkpoints/      model cuối (python train_model.py --final radar_specaug)
 ```
 `data/raw/person_0/` = dữ liệu thu theo quy trình cũ, chỉ để tham khảo; các script tự bỏ qua (metadata không có cột `action_cue_sec`).
+**Nhiều người**: `trial_id` chỉ duy nhất TRONG một person -> luôn dùng khóa (person_id, trial_id); trong `train_model.py` trial_id = `p<person>_<trial>`. `image_preprocessing.py --persons N` ghi đè trials.csv/windows.csv chỉ còn người đó -> chạy lại bước 1-2 cho mọi person sau đó.
 
 ## Quy trình chạy
 ```
@@ -31,8 +32,9 @@ python session_report.py --person N   # kiểm tra, ghi trial hỏng vào data/p
 python image_preprocessing.py         # bước 1 (mọi person; --persons N để chọn)
 python window_selection.py            # bước 2 (vài giây; chạy lại sau khi sửa window_overrides.csv)
 cd ../notebooks
-python train_model.py                 # 5-fold CV 2 cấu hình, 40 epoch, ~1.5-2 giờ CPU
-python train_model.py --final specaug_sm
+python train_model.py --split loso --experiments radar_specaug --out-name <tên>   # LOSO (~1 giờ/cấu hình, 3 người); mặc định --split cv = 5-fold, 40 epoch; luôn dùng --out-name riêng
+python train_model.py --split loso --split-only --out-name x   # chỉ ghi split.csv (xem cách chia)
+python train_model.py --final radar_specaug
 # mở review_model.ipynb -> Run All
 ```
 
@@ -46,37 +48,35 @@ python train_model.py --final specaug_sm
 - **Spectrogram**: cộng dồn 3 range bin; mỗi window 64 frame (6.4 s), bước 1 s -> 6 window/trial; dB -> cắt percentile 1-99% -> **min-max từng window** -> 224x224.
   - Đã thử và loại: chuẩn hóa dải dB cố định (nền tối, đẹp với mắt nhưng fine-tune kém: acc 0.69, 2/5 fold không học), gộp range bin kiểu max, 3 range bin làm 3 kênh (linear probe AUC 0.69 / 0.64 < 0.74).
 - **Chỉ train trên window chứa động tác** (gán nhãn cả trial cho mọi window từng làm 7/9 window "fall" không có cú ngã -> model không học được).
-- **Đánh giá**: 5-fold `StratifiedGroupKFold` theo **trial** (phân tầng theo loại hoạt động), 20% trial train làm validation cho early stopping. Không chia theo window (rò rỉ do window chồng 85%). Kèm **mô phỏng real-time**: chạy trên mọi window, báo động khi 2 window liên tiếp P(fall) >= 0.5.
+- **Đánh giá**: `--split loso` (leave-one-person-out: test = 1 người chưa thấy; val = 20% trial của người còn lại) là cách chính khi >= 3 người; `--split cv` = 5-fold `StratifiedGroupKFold` theo **trial**. Không chia theo window (rò rỉ do window chồng 85%). Kèm **mô phỏng real-time**: chạy trên mọi window, báo động khi N=2 window liên tiếp P(fall) >= 0.5 (**0.5 và N=2 là mặc định tự chọn**, chưa chọn trên validation).
 - **Model**: MobileNetV2 pretrained ImageNet, fine-tune 4 block cuối, AdamW lr 1e-4, wd 1e-4, 40 epoch, patience 8. Người dùng muốn dùng deep learning (không dùng Random Forest/KNN).
-- **Augmentation**: SpecAugment chính sách **SM** (Park và cộng sự, Interspeech 2019, Bảng 1: W=40, F=15, mF=2, T=70, p=0.2, mT=2), quy đổi cho 64x64: F = 15/80 x 64 = 12 bin, che thời gian <= min(70, 0.2 x 64) = 12 frame, không time warping, vùng che = giá trị trung bình. Giữ 2 cấu hình để báo cáo: `baseline` và `specaug_sm`.
-  - Đã thử và loại: augmentation tự thiết kế (lật trục vận tốc, giảm SNR, co giãn vận tốc) - không có nguồn trích dẫn rõ. Tham khảo bài YOLO/K-LD7 (Sensors 2026, PMC13165757): augmentation lọc ngưỡng 32 dB của họ không cải thiện kết quả.
-  - Giới hạn cần ghi trong báo cáo: micro-Doppler "thưa" hơn mel-spectrogram nên mặt nạ đôi khi che mất vệt yếu (ngã ngồi sang ngang 10/10 -> 6/10).
+- **Augmentation**: **RadarSpecAugment** (She, Lou, Ye, IEEE Sensors Letters 2021; cấu hình `radar_specaug`) = frequency disturbance + frequency shift trên trục vận tốc, làm trên lưới gốc 64x64 rồi resize 224. Time shift của bài không cần vì window trượt 1 s đã làm việc đó. 50% mẫu train được augment, mỗi phép 50% xác suất, p_point = 0.3 (theo bài). **Tự chọn** (bài không nêu hoặc gắn radar 24 GHz): R_shift = 2 bin, R_dist = 3 bin, top 5% điểm sáng, r chọn 1 lần/mẫu. Giữ 2 cấu hình: `baseline` và `radar_specaug` (**chọn radar_specaug**).
+  - Lý do chọn: chỉ dịch/rải điểm theo vận tốc (|diff| trung bình ≈ 0.02), giữ vị trí cú ngã, đúng dạng dữ liệu micro-Doppler; kết quả không kém SpecAugment nên chọn theo tính hợp lý vật lý và nguồn trích dẫn, không theo điểm số.
+  - Đã thử và loại: SpecAugment chính sách SM (Park 2019) - che trung bình ~32% diện tích / ~36% vệt mạnh (27% mẫu ngã mất >= 50% vệt), tạo ảnh không có trong thực tế vì micro-Doppler thưa hơn mel-spectrogram; kết quả LOSO tương đương radar_specaug (acc 0.783 vs 0.781). Cũng loại: augmentation tự thiết kế (lật trục vận tốc, giảm SNR, co giãn vận tốc) - không có nguồn; bài YOLO/K-LD7 (Sensors 2026, PMC13165757): lọc ngưỡng 32 dB không cải thiện.
+  - Hạn chế cần ghi trong báo cáo: shift có thể tách đôi/cắt vệt sát 0 m/s; disturbance thêm chấm rời rạc; làm trên lưới 64x64 rồi resize làm ảnh hơi mờ (~0.019).
 
-## Kết quả hiện tại (person_1: 110 trial = 50 fall / 60 non-fall; 404 window được chọn)
-| | baseline | specaug_sm |
+## Kết quả hiện tại (3 người, LOSO, 1 lần chạy mỗi cấu hình; xem notebook mục 6-7)
+Dữ liệu: person_1 (109 trial), person_2, person_3 (mỗi người ~100 trial, 5 loại ngã + 5 loại non-fall); override tay: p1 15, p2 7, p3 8.
+| | baseline | radar_specaug |
 |---|---|---|
-| accuracy / F1 (theo window) | 0.762 ± 0.084 / 0.756 ± 0.079 | 0.786 ± 0.085 / 0.785 ± 0.077 |
-| val loss tốt nhất / khoảng cách train-val | 0.508 / 0.419 | 0.439 / 0.094 |
-| phát hiện ngã (real-time) / trial non-fall bị báo nhầm | 44/50 / 22/60 | 41/50 / 21/60 |
-**Sau PBC + chọn tay (2026-09-28; 109 trial, 426 window, 15 trial override, 4 trial bỏ khỏi train; log outputs/logs/cv_specaug/, đã ghi đè log cũ):**
-| | baseline | specaug_sm |
-|---|---|---|
-| accuracy / F1 (window) | 0.746 ± 0.066 / 0.724 ± 0.066 | 0.752 ± 0.054 / 0.709 ± 0.036 |
-| AUC theo window | 0.810 ± 0.095 | 0.856 ± 0.092 |
-| val loss tốt nhất / gap | 0.536 / 0.421 | 0.434 / 0.164 |
-| real-time @0.5: phát hiện / báo nhầm | 41/50 / 26/59 | 38/50 / 14/59 |
-| real-time @0.35 (chọn trên test, chỉ tham khảo) | 46/50 / 32/59 | 46/50 / 21/59 |
-Linear probe AUC 0.799 ± 0.060 (trước 0.765) -> dữ liệu gán nhãn mới tách lớp tốt hơn.
-specaug_sm: precision 0.79 / recall 0.66 (thận trọng hơn); 3/5 fold đạt val loss tốt nhất ở epoch 32-40 -> trần 40 epoch đang chặn.
-Linear probe AUC 0.765 (dữ liệu quy trình cũ 0.74; mục tiêu >= 0.85). Dữ liệu quy trình cũ: fine-tune không học được (val loss ≈ ln2).
-Điểm yếu: báo nhầm với ngồi xuống / đứng lên / nhặt đồ; ngã sang ngang yếu (chuyển động vuông góc tia radar); vùng xa (~2.2 m) động tác chậm rất mờ.
+| accuracy / F1 (window) | 0.763 ± 0.061 / 0.758 ± 0.084 | 0.781 ± 0.066 / 0.786 ± 0.060 |
+| AUC theo người (p1 / p2 / p3, window chứa động tác) | 0.823 / 0.901 / 0.908 | 0.836 / 0.926 / 0.950 |
+| real-time @0.5, N=2: phát hiện / trial non-fall báo nhầm | 133/152 / 73/158 | 134/152 / 70/158 |
+| khoảng cách val-train tại epoch tốt nhất | ≈ 0.32 | ≈ 0.20 |
+Linear probe AUC 0.836 ± 0.030 (mục tiêu >= 0.85).
+
+**Kết luận**
+- radar_specaug >= baseline ở cả 3 người về AUC, nhưng chênh lệch **nằm trong nhiễu** (3 fold, 1 lần chạy) -> chỉ nói "không kém, hợp lý hơn", không nói "tốt hơn". SpecAugment-SM (đã loại) cho acc 0.783, tương đương.
+- Augmentation giảm overfitting (gap 0.32 -> ~0.20); số ngã phát hiện gần như không đổi, khác biệt chủ yếu ở số báo nhầm.
+- **Điểm yếu chính**: báo nhầm ~40-60% ở ngồi xuống / đứng lên / nằm / nhặt đồ (walking gần như không báo nhầm); ngã sang ngang yếu (chuyển động vuông góc tia radar); vùng xa (~2.2 m) chưa có dữ liệu mới. Lỗi là hệ thống: voting N liên tiếp không sửa được (thử với SpecAugment-SM @0.5: N=1 147 phát hiện / 96 báo nhầm, N=2 134/64, N=3 118/33, N=4 103/22 - chỉ đổi đánh đổi, không cải thiện).
+- **Người 3 lệch hiệu chuẩn**: P(fall) thấp, ít báo nhầm (4/49) nhưng bỏ sót ~14/51 ngã -> ngưỡng cố định 0.5 không công bằng giữa các người; cần chọn ngưỡng trên validation.
 Quy ước dấu vận tốc: **âm = tiến lại gần radar, dương = ra xa** (radar đặt ~1 m, hướng đối diện người).
 
-## Việc đang dở / tiếp theo (cập nhật 2026-10-01)
-**Trạng thái:** đã train lại với PBC + chọn tay (kết quả ở bảng trên), notebook đã Run All. Đã có 3 commit CỤC BỘ chưa push: máy không kết nối được github.com:443 (Internet khác vẫn vào được; thử 7 IP GitHub + ssh.github.com đều timeout) -> việc đầu tiên: đổi mạng (hotspot 4G) rồi `git pull` + `git push`. Bạn của người dùng làm app + hộp 3D (không dùng Claude Code) và sẽ thu person_2.. nên cần `git pull` code mới.
-1. **Pi (ưu tiên, hiện `raspberry_pi/src/*.py`, `configs/radar_config.yaml`, `requirements.txt` đều 0 byte):** chạy `python train_model.py --final specaug_sm` (checkpoints đang trống) -> phát lại .h5 -> `dsp_online.py` (dùng `signal_processing.doppler_column`, `window_to_image`) -> `inference.py` -> `alert_manager.py` (LED/buzzer, nút hủy, 4G) -> đo ms/lần suy luận, %CPU, RAM; sau đó gắn radar thật (kiểm tra rớt frame). Chốt bản tin JSON + cách gửi (HTTP/MQTT) với bạn làm app.
-2. **AI, làm song song, không chặn Pi:** train lại `--epochs 80 --out-name cv_ep80` (3/5 fold của specaug_sm chạm trần 40 epoch); chọn ngưỡng báo động trên validation (không chọn trên test); sửa phần "8. Nhận xét" trong review_model.ipynb cho khớp kết quả mới; gán tay thời điểm động tác ~20-30 trial để đo sai lệch PBC; thêm `--split loso` khi có >= 4 người.
-3. **Thu person_2..5** (mỗi người ~30-40 trial, person_id không trùng nhau; rải gần/giữa/xa, đa dạng hướng). Bíp động tác đã đổi 4.0 s. Đề xuất CHƯA làm: `--port` cho data_acquisition (hiện cố định COM7), in "Nên thu lại: ..." cuối session_report, viết `ai/HUONG_DAN_THU.md` cho bạn không dùng Claude Code.
+## Việc đang dở / tiếp theo (cập nhật 2026-10-05)
+**Trạng thái:** pipeline nhiều người + `train_model.py` (khóa, `--split loso`, `radar_specaug`) + notebook gọn đã xong; các thay đổi này CHƯA commit (xem `git status`). Bạn của người dùng làm app + hộp 3D (không dùng Claude Code), thu thêm person_n nên cần `git pull` code mới.
+1. **Pi (ưu tiên, hiện `raspberry_pi/src/*.py`, `configs/radar_config.yaml`, `requirements.txt` đều 0 byte):** chạy `python train_model.py --final radar_specaug` (checkpoints đang trống) -> phát lại .h5 -> `dsp_online.py` (dùng `signal_processing.doppler_column`, `window_to_image`) -> `inference.py` -> `alert_manager.py` (LED/buzzer, nút hủy, 4G) -> đo ms/lần suy luận, %CPU, RAM; sau đó gắn radar thật (kiểm tra rớt frame). Chốt bản tin JSON + cách gửi (HTTP/MQTT) với bạn làm app.
+2. **AI, song song, không chặn Pi:** chọn ngưỡng/N báo động trên validation (có thể theo từng người, không chọn trên test); chạy thêm vài seed hoặc thêm người để so baseline với radar_specaug chắc hơn; xử lý 4 trial person_3 còn "cần duyệt tay" (`fall_standing_side_002`, `fall_sitting_side_010`, `nonfall_picking_up_010`, `nonfall_lying_down_003`); xem xét đưa 3 trial person_2 có ghi chú "vung tay" vào `exclude.csv` (`fall_standing_side_002`, `fall_standing_backward_007`, `nonfall_walking_002`); file .h5 mồ côi (p2: `fall_sitting_side_003`, `nonfall_walking_005`; p3: `nonfall_standing_up_001/010`, `nonfall_lying_down_002`) chưa có trong metadata - hỏi người thu; gán tay thời điểm động tác ~20-30 trial để đo sai lệch PBC.
+3. **Thu thêm** (mỗi người ~30-40 trial, person_id không trùng; rải gần/giữa/xa, đa dạng hướng; person_2/3 chưa có `distance_m`/`facing` trong metadata và `data_acquisition.py` chưa ghi 2 cột này). Đề xuất CHƯA làm: `--port` cho data_acquisition (hiện cố định COM7), in "Nên thu lại: ..." cuối session_report, viết `ai/HUONG_DAN_THU.md` cho bạn không dùng Claude Code.
 4. Người dùng lo KLTN nghiêng AI, thiếu phần Embedded/IoT: cần gặp GVHD hỏi tiêu chí chấm; hỏi hạn nộp/bảo vệ để chia kế hoạch theo thời gian thật.
 
 ## Quy ước làm việc
@@ -84,4 +84,4 @@ Quy ước dấu vận tốc: **âm = tiến lại gần radar, dương = ra xa*
 - Kiểm chứng bằng số liệu trước khi đổi pipeline; ảnh "đẹp với mắt" không đồng nghĩa model học tốt hơn.
 - Khi sửa pipeline, xác nhận đầu ra giống hệt bản trước (so sánh .npy/csv) nếu thay đổi không nhằm đổi kết quả.
 - Không tự xóa/di chuyển dữ liệu raw; khi người dùng hỏi "chưa cần sửa" thì chỉ giải thích.
-- `.gitignore` bỏ qua ai/data/processed/ trừ exclude.csv + window_overrides.csv (và ai/outputs/figures/); processed và __pycache__ đã được bỏ khỏi git (commit 5deec15). Log train cũ bị ghi đè -> luôn dùng `--out-name` riêng.
+- `.gitignore` bỏ qua ai/data/processed/ trừ exclude.csv + window_overrides.csv (và ai/outputs/figures/); processed và __pycache__ đã được bỏ khỏi git (commit 5deec15). `summary.json` bị ghi đè khi trùng `--out-name` -> luôn dùng `--out-name` riêng.
