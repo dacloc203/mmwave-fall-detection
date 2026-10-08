@@ -1,4 +1,4 @@
-"""Suy luận: nạp checkpoint MobileNetV2 -> P(fall) cho 1 ảnh; FallAlarm = N window liên tiếp P(fall) >= ngưỡng."""
+"""Suy luận: nạp checkpoint MobileNetV2 -> P(fall) cho 1 ảnh. (Luật báo động FallAlarm nằm ở alert_manager.py.)"""
 from pathlib import Path
 
 import numpy as np
@@ -27,15 +27,3 @@ class FallClassifier:
         x = np.repeat(image[None], 3, axis=0)
         x = torch.from_numpy((x - IMAGENET_MEAN) / IMAGENET_STD).unsqueeze(0).to(self.device)
         return float(torch.softmax(self.model(x), 1)[0, 1])
-
-
-class FallAlarm:
-    """Báo động khi có `consecutive` window liên tiếp P(fall) >= threshold (cùng luật với realtime_eval trong train_model.py)."""
-
-    def __init__(self, threshold: float = 0.5, consecutive: int = 2):
-        self.threshold, self.consecutive, self.run = threshold, consecutive, 0
-
-    def update(self, prob: float) -> bool:
-        """True đúng 1 lần khi chuỗi vừa đạt `consecutive` (không lặp lại cho đến khi chuỗi bị ngắt)."""
-        self.run = self.run + 1 if prob >= self.threshold else 0
-        return self.run == self.consecutive

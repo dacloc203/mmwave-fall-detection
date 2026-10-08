@@ -35,7 +35,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from signal_processing import (
-    load_iq_frames, compute_doppler_columns, build_spectrogram, window_to_image, velocity_axis,
+    load_iq_frames, compute_doppler_columns, build_spectrogram, window_to_image, to_db, velocity_axis,
     FRAME_RATE, WINDOW_SIZE, STRIDE,
 )
 
@@ -67,8 +67,8 @@ def save_full_trial_image(doppler_columns: np.ndarray, out_path: Path, trial_id:
 
 
 def save_window(spec: np.ndarray, name: str, out_dir: Path):
-    """spec: năng lượng (N_FFT x WINDOW_SIZE) -> ảnh chuẩn hóa 224x224 (signal_processing.window_to_image), lưu .npy + .png."""
-    resized = window_to_image(spec)
+    """spec: năng lượng (N_FFT x WINDOW_SIZE), đổi sang dB bằng to_db -> ảnh chuẩn hóa 224x224 (signal_processing.window_to_image), lưu .npy + .png."""
+    resized = window_to_image(to_db(spec))
     npy_path, png_path = out_dir / f"{name}.npy", out_dir / f"{name}.png"
     np.save(str(npy_path), resized)
     cv2.imwrite(str(png_path), cv2.applyColorMap((resized * 255).astype(np.uint8), cv2.COLORMAP_VIRIDIS))

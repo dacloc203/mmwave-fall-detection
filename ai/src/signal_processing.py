@@ -5,7 +5,7 @@ CÙNG các hàm này để ảnh đầu vào model giống hệt nhau.
 Chuỗi xử lý:
   1 frame I/Q (64 sweep x 3 range bin) -> DC removal -> Hamming + FFT theo sweep -> năng lượng
   -> cộng 3 range bin -> 1 cột Doppler (64 bin vận tốc)
-  64 cột liên tiếp (6.4 s) -> dB -> cắt percentile 1-99% -> min-max [0, 1] -> 224x224 (đầu vào MobileNetV2)
+  64 cột liên tiếp (6.4 s) -> dB (to_db, từng phần tử) -> cắt percentile 1-99% -> min-max [0, 1] -> 224x224 (đầu vào MobileNetV2)
 """
 import cv2
 import h5py
@@ -73,15 +73,20 @@ def build_spectrogram(doppler_columns: np.ndarray, window_size: int = WINDOW_SIZ
             for start in range(0, len(doppler_columns) - window_size + 1, stride)]
 
 
+def to_db(power: np.ndarray) -> np.ndarray:
+    """Năng lượng -> dB, từng phần tử độc lập: dB từng cột rồi xếp lại == dB cả window (Pi dùng từng cột, train dùng cả ma trận)."""
+    return 10 * np.log10(power + 1e-12)
+
+
 def normalize_window(spec_db: np.ndarray) -> np.ndarray:
     """Cắt percentile 1-99% rồi min-max về [0, 1] cho từng window."""
     vmin, vmax = np.percentile(spec_db, CLIP_PERCENTILES[0]), np.percentile(spec_db, CLIP_PERCENTILES[1])
     return np.clip((np.clip(spec_db, vmin, vmax) - vmin) / max(vmax - vmin, 1e-9), 0.0, 1.0)
 
 
-def window_to_image(spec: np.ndarray) -> np.ndarray:
-    """Năng lượng (N_FFT x WINDOW_SIZE) -> ảnh [0, 1] float32 224x224 (vận tốc dương ở trên)."""
-    image = normalize_window(10 * np.log10(spec + 1e-12))
+def window_to_image(spec_db: np.ndarray) -> np.ndarray:
+    """dB (N_FFT x WINDOW_SIZE, qua to_db) -> ảnh [0, 1] float32 224x224 (vận tốc dương ở trên)."""
+    image = normalize_window(spec_db)
     return np.clip(cv2.resize(np.flipud(image).astype(np.float32), (RESIZE_TO, RESIZE_TO),
                               interpolation=cv2.INTER_CUBIC), 0.0, 1.0)
 

@@ -1,0 +1,9 @@
+# Chạy trên Raspberry Pi (OS 64-bit). torch/torchvision: dùng bản ARM64 (pip tự chọn trên aarch64).
+numpy
+opencv-python-headless
+torch
+torchvision
+acconeer-exptool==7.18.2   # xm125.py (radar thật hoặc --mock)
+# Chỉ để phát lại file .h5 (FileSource) và kiểm tra bằng replay.py:
+h5py
+pandas
