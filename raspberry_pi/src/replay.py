@@ -1,5 +1,5 @@
 """
-Kiểm tra dsp.py so với ảnh .npy lúc train (CHỈ chạy trên PC: cần ai/data/processed; không cần model):
+Kiểm tra dsp.py + spectrogram.py so với ảnh .npy lúc train (CHỈ chạy trên PC: cần ai/data/processed; không cần model):
   python replay.py person_2/fall_standing_forward_001        # 1 trial
   python replay.py --all                                     # mọi trial trong windows.csv
 Chạy suy luận: dùng main.py.
@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from dsp import OnlineSpectrogram
+from spectrogram import OnlineSpectrogram
 from sources import DEV_RAW, load_iq_frames, resolve_h5
 
 PROCESSED = DEV_RAW.parent / "processed"   # ảnh .npy lúc train (chỉ có trên PC)

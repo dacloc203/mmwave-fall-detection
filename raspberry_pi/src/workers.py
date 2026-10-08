@@ -9,7 +9,8 @@ import os
 import queue
 import time
 
-from dsp import FRAME_RATE, WINDOW_SIZE, ColumnExtractor, WindowImager
+from dsp import FRAME_RATE, ColumnExtractor
+from spectrogram import WINDOW_SIZE, WindowImager
 
 SENTINEL = None
 

@@ -20,7 +20,8 @@ import time
 from pathlib import Path
 
 from alert_manager import FallAlarm
-from dsp import FRAME_RATE, OnlineSpectrogram
+from dsp import FRAME_RATE
+from spectrogram import OnlineSpectrogram
 from sources import PI_ROOT, FileSource, resolve_h5
 
 DEFAULT_CKPT = PI_ROOT / "models" / "mobilenet_v2_radar.pt"
