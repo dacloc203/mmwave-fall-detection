@@ -3,32 +3,63 @@ import { View, ScrollView, StyleSheet, Text, StatusBar, Image, Modal, TouchableO
 import { BlurView } from '@react-native-community/blur'; 
 import Icon from 'react-native-vector-icons/Ionicons'; 
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSelector, useDispatch } from 'react-redux';
+import { RootState } from '../store/store';
+import { setFallAlert, addLog } from '../store/systemSlice';
+import { publishMessage } from '../services/mqttService';
+
 import StatusPanel from '../components/StatusPanel';
 import GlassCard from '../components/GlassCard';
 import AlertModal from '../components/AlertModal';
 import { colors } from '../theme/colors';
 
 export default function DashboardScreen() {
-  const [isSystemOn, setIsSystemOn] = useState<boolean>(true);
-  const [hasFallen, setHasFallen] = useState<boolean>(false);
+  const dispatch = useDispatch();
+  
+  // Lấy trạng thái thực tế từ Redux Store (cập nhật tự động qua MQTT)
+  const { isSystemOn, radarConnected, hasFallen, brokerConnected} = useSelector((state: RootState) => state.system);
+
+  // Giữ lại state cục bộ cho UI (Modal và tuỳ chọn mạng)
   const [networkType, setNetworkType] = useState<'WIFI' | 'SIM'>('WIFI');
   const [isNetworkModalVisible, setNetworkModalVisible] = useState<boolean>(false);
+
+  // Gửi lệnh bật/tắt nguồn xuống Raspberry Pi
+  const handleTogglePower = () => {
+    const newState = !isSystemOn;
+    publishMessage('app/control/power', newState ? '1' : '0');
+  };
+
+  // Gửi lệnh yêu cầu phần cứng đổi mạng
+  const handleNetworkChange = (type: 'WIFI' | 'SIM') => {
+    setNetworkType(type);
+    setNetworkModalVisible(false);
+    publishMessage('app/control/network', type === 'WIFI' ? 'wifi' : 'sim');
+
+    dispatch(addLog({
+      id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
+      time: new Date().toLocaleTimeString('vi-VN'),
+      message: type === 'WIFI' ? 'Đã chuyển sang mạng WiFi' : 'Mất kết nối WiFi, chuyển sang SIM 4G',
+      type: type === 'WIFI' ? 'info' : 'warning'
+    }));
+  };
+
+  // Tắt cảnh báo té ngã trên App và gửi lệnh tắt còi báo động xuống Pi (nếu có)
+  const handleDismissAlert = () => {
+    dispatch(setFallAlert(false));
+    publishMessage('app/control/alert', 'dismiss'); 
+  };
 
   return (
     <View style={styles.background}>
       {/* @ts-ignore */}
       <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent={true} />
       
-      {/* Cụm Logo ở góc phải trên */}
       <View style={styles.logoContainer}>
-        {/* Logo 1 (Cũ) */}
         <Image 
           source={require('../assets/logoFET.png')} 
           style={styles.cornerLogo} 
           resizeMode="contain" 
         />
-        
-        {/* Logo 2 (Mới) */}
         <Image 
           source={require('../assets/logo-removebg.png')} 
           style={styles.cornerLogo} 
@@ -41,23 +72,49 @@ export default function DashboardScreen() {
           
           <View style={styles.headerContainer}>
             <Text style={styles.headerTitle}>Hệ Thống Giám Sát</Text>
-            <Text style={styles.headerSubtitle}>Trạng thái thời gian thực</Text>
+            {/* Khung hiển thị trạng thái kết nối thay cho subtitle cũ */}
+            <View style={[
+              styles.brokerStatusBadge, 
+              brokerConnected ? styles.brokerConnected : styles.brokerDisconnected
+            ]}>
+              <View style={[
+                styles.statusDot, 
+                brokerConnected ? styles.dotConnected : styles.dotDisconnected
+              ]} />
+              <Text style={[
+                styles.brokerStatusText, 
+                brokerConnected ? styles.textConnected : styles.textDisconnected
+              ]}>
+                {brokerConnected ? 'Đã kết nối máy chủ AWS' : 'Đang kết nối Broker...'}
+              </Text>
+            </View>
           </View>
 
+          {/* Panel Nguồn: Hiển thị trạng thái thực và cho phép bấm để bật/tắt */}
           <StatusPanel 
             title="Nguồn Hệ thống" 
             subtitle="Raspberry Pi 4"
-            statusText={isSystemOn ? "ĐANG BẬT" : "ĐÃ TẮT"} 
+            statusText={isSystemOn ? "ĐANG HOẠT ĐỘNG" : "ĐÃ TẮT"} 
             statusColor={isSystemOn ? colors.success : colors.danger}
             iconName="power-outline"
             iconLabel="Nguồn"
+            onPress={handleTogglePower} 
           />
 
+          {/* Panel Radar: Chuỗi logic hiển thị trạng thái an toàn/mất kết nối/chưa bật nguồn */}
           <StatusPanel 
             title="Giám sát Té ngã" 
             subtitle="XM125"
-            statusText={hasFallen ? "PHÁT HIỆN NGÃ" : "BÌNH THƯỜNG"} 
-            statusColor={hasFallen ? colors.danger : colors.success}
+            statusText={
+              !isSystemOn ? "CHỜ BẬT NGUỒN" : 
+              !radarConnected ? "MẤT TÍN HIỆU" : 
+              hasFallen ? "PHÁT HIỆN NGÃ!" : "BÌNH THƯỜNG"
+            } 
+            statusColor={
+              !isSystemOn ? '#7F8C8D' : 
+              !radarConnected ? colors.warning : 
+              hasFallen ? colors.danger : colors.success
+            }
             iconName="pulse-outline"
             iconLabel="Radar"
           />
@@ -65,7 +122,7 @@ export default function DashboardScreen() {
           <StatusPanel 
             title="Kết nối Mạng" 
             subtitle={networkType === 'WIFI' ? "WiFi" : "A7680C"}
-            statusText={networkType === 'WIFI' ? "WIFI" : "SIM"} 
+            statusText={networkType === 'WIFI' ? "WIFI" : "SIM 4G"} 
             statusColor={networkType === 'WIFI' ? colors.success : colors.warning}
             iconName={networkType === 'WIFI' ? "wifi-outline" : "cellular-outline"}
             iconLabel={networkType === 'WIFI' ? "WiFi" : "4G"}
@@ -75,7 +132,7 @@ export default function DashboardScreen() {
           {networkType === 'SIM' && (
             <GlassCard style={styles.alertCard}>
               <Text style={styles.alertText}>
-                ⚠️ Cảnh báo: Đã mất kết nối WiFi. Hệ thống tự động chuyển sang Module SIM để phát tín hiệu.
+                ⚠️ Cảnh báo: Đã mất kết nối WiFi. Hệ thống đang sử dụng module SIM A7680C để truyền dữ liệu.
               </Text>
             </GlassCard>
           )}
@@ -83,7 +140,6 @@ export default function DashboardScreen() {
         </ScrollView>
       </SafeAreaView>
 
-      {/* Đưa Modal ra ngoài ScrollView và SafeAreaView để đảm bảo hiệu ứng làm mờ phủ kín toàn màn hình */}
       <Modal
         visible={isNetworkModalVisible}
         transparent={true}
@@ -101,7 +157,7 @@ export default function DashboardScreen() {
                 
                 <TouchableOpacity 
                   style={[styles.networkOption, networkType === 'WIFI' && styles.networkOptionActive]}
-                  onPress={() => { setNetworkType('WIFI'); setNetworkModalVisible(false); }}
+                  onPress={() => handleNetworkChange('WIFI')}
                 >
                   <Icon name="wifi" size={24} color={networkType === 'WIFI' ? colors.success : '#7F8C8D'} />
                   <Text style={[styles.networkOptionText, networkType === 'WIFI' && {color: colors.success, fontWeight: 'bold'}]}>
@@ -111,11 +167,11 @@ export default function DashboardScreen() {
 
                 <TouchableOpacity 
                   style={[styles.networkOption, networkType === 'SIM' && styles.networkOptionActive]}
-                  onPress={() => { setNetworkType('SIM'); setNetworkModalVisible(false); }}
+                  onPress={() => handleNetworkChange('SIM')}
                 >
                   <Icon name="cellular" size={24} color={networkType === 'SIM' ? colors.warning : '#7F8C8D'} />
                   <Text style={[styles.networkOptionText, networkType === 'SIM' && {color: colors.warning, fontWeight: 'bold'}]}>
-                    Mạng 4G (SIM)
+                    Mạng 4G (SIM A7680C)
                   </Text>
                 </TouchableOpacity>
 
@@ -125,7 +181,8 @@ export default function DashboardScreen() {
         </TouchableWithoutFeedback>
       </Modal>
 
-      <AlertModal visible={hasFallen} onAcknowledge={() => setHasFallen(false)} />
+      {/* Modal cảnh báo nhận state từ Redux và có hàm tắt alert */}
+      <AlertModal visible={hasFallen} onAcknowledge={handleDismissAlert} />
     </View>
   );
 }
@@ -231,5 +288,45 @@ const styles = StyleSheet.create({
     fontSize: 16,
     marginLeft: 16,
     color: '#2C3E50',
-  }
+  },
+  brokerStatusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 20,
+    marginTop: 8,
+    borderWidth: 1,
+    alignSelf: 'flex-start', // Ôm sát text thay vì kéo dài hết màn hình
+  },
+  brokerConnected: {
+    backgroundColor: '#E8F5E9',
+    borderColor: '#C8E6C9',
+  },
+  brokerDisconnected: {
+    backgroundColor: '#FFEBEE',
+    borderColor: '#FFCDD2',
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginRight: 8,
+  },
+  dotConnected: {
+    backgroundColor: '#4CAF50',
+  },
+  dotDisconnected: {
+    backgroundColor: '#F44336',
+  },
+  brokerStatusText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  textConnected: {
+    color: '#2E7D32',
+  },
+  textDisconnected: {
+    color: '#C62828',
+  },
 });

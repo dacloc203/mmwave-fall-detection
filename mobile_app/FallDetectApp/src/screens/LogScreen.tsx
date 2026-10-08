@@ -3,24 +3,15 @@ import { View, Text, StyleSheet, ScrollView, Image, TouchableOpacity, Modal, Tou
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BlurView } from '@react-native-community/blur';
 import Icon from 'react-native-vector-icons/Ionicons';
-
-// Dữ liệu mẫu ban đầu
-const initialLogs = [
-  { id: '1', time: '14:30 - 17/09', message: 'Phát hiện té ngã!' },
-  { id: '2', time: '10:15 - 17/09', message: 'Mất kết nối WiFi, chuyển sang SIM' },
-  { id: '3', time: '08:00 - 17/09', message: 'Hệ thống khởi động' },
-  { id: '4', time: '07:55 - 17/09', message: 'Kết nối thành công với cảm biến' },
-  { id: '5', time: '07:50 - 17/09', message: 'Bật nguồn hệ thống' },
-  { id: '6', time: '22:00 - 16/09', message: 'Hệ thống tắt' },
-  { id: '7', time: '18:15 - 16/09', message: 'Cập nhật Firmware v1.2' },
-  { id: '8', time: '08:00 - 16/09', message: 'Hệ thống khởi động' },
-  { id: '9', time: '07:55 - 16/09', message: 'Kết nối thành công với cảm biến' },
-  { id: '10', time: '07:50 - 16/09', message: 'Bật nguồn hệ thống' },
-];
+import { useSelector, useDispatch } from 'react-redux';
+import { RootState } from '../store/store';
+import { deleteLogs } from '../store/systemSlice';
 
 export default function LogScreen() {
-  // 1. Quản lý danh sách log (để có thể xóa)
-  const [logs, setLogs] = useState(initialLogs);
+  const dispatch = useDispatch();
+  
+  // 1. Rút danh sách log thực tế từ Redux Store
+  const logs = useSelector((state: RootState) => state.system.logs);
   
   // 2. Quản lý danh sách các ID đang được chọn
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -44,16 +35,15 @@ export default function LogScreen() {
     }
   };
 
-  // Hàm thực hiện xóa
+  // Hàm thực hiện xóa thông qua Redux
   const confirmDelete = () => {
-    setLogs(prev => prev.filter(log => !selectedIds.includes(log.id)));
+    dispatch(deleteLogs(selectedIds)); // Đẩy mảng ID cần xóa lên Redux xử lý
     setSelectedIds([]); // Xóa xong thì làm rỗng mảng chọn
     setDeleteModalVisible(false);
   };
 
   return (
     <View style={styles.background}>
-      {/* Cụm Logo ở góc phải trên */}
       <View style={styles.logoContainer}>
         <Image 
           source={require('../assets/logoFET.png')} 
@@ -75,7 +65,6 @@ export default function LogScreen() {
             <Text style={styles.headerSubtitle}>Lịch sử cảnh báo hệ thống</Text>
           </View>
 
-          {/* KHỐI HỘP THỐNG NHẤT (LOG BOX) */}
           <View style={styles.logBoxContainer}>
             <BlurView
               style={StyleSheet.absoluteFill}
@@ -94,21 +83,30 @@ export default function LogScreen() {
                 ) : (
                   logs.map((item, index) => {
                     const isSelected = selectedIds.includes(item.id);
+                    // Đổi màu đỏ nếu là cảnh báo té ngã (type: 'danger' từ MQTT Service), nếu không giữ màu đen
+                    const isDanger = item.type === 'danger'; 
+                    
                     return (
                       <TouchableOpacity 
                         key={item.id} 
                         style={[styles.logRow, index !== logs.length - 1 && styles.borderBottom]}
                         activeOpacity={0.7}
-                        onPress={() => toggleSelection(item.id)} // Bấm vào dòng để chọn
+                        onPress={() => toggleSelection(item.id)}
                       >
-                        {/* Ô Checkbox */}
                         <Icon 
                           name={isSelected ? "checkbox" : "square-outline"} 
                           size={22} 
                           color={isSelected ? "#007AFF" : "#A0A0A0"} 
                           style={styles.checkboxIcon}
                         />
-                        <Text style={[styles.activityText, isSelected && { color: '#007AFF' }]} numberOfLines={2}>
+                        <Text 
+                          style={[
+                            styles.activityText, 
+                            isSelected && { color: '#007AFF' },
+                            (!isSelected && isDanger) && { color: '#E74C3C' }
+                          ]} 
+                          numberOfLines={2}
+                        >
                           {item.message}
                         </Text>
                         <Text style={styles.timeText}>
@@ -122,9 +120,7 @@ export default function LogScreen() {
             </View>
           </View>
 
-          {/* KHU VỰC 2 NÚT NHẤN BÊN DƯỚI */}
           <View style={styles.actionButtonsContainer}>
-            {/* Nút Chọn tất cả */}
             <TouchableOpacity 
               style={styles.actionBtn} 
               activeOpacity={0.7} 
@@ -136,12 +132,11 @@ export default function LogScreen() {
               </Text>
             </TouchableOpacity>
 
-            {/* Nút Xóa (Đổi màu xám nếu không chọn mục nào) */}
             <TouchableOpacity 
               style={[styles.actionBtn, styles.deleteBtn, selectedIds.length === 0 && styles.disabledBtn]} 
               activeOpacity={0.7} 
               onPress={() => setDeleteModalVisible(true)}
-              disabled={selectedIds.length === 0} // Khóa nút nếu chưa chọn log
+              disabled={selectedIds.length === 0}
             >
               <Icon name="trash-outline" size={20} color={selectedIds.length === 0 ? "#95A5A6" : "#FFFFFF"} />
               <Text style={[styles.actionBtnText, { color: selectedIds.length === 0 ? "#95A5A6" : "#FFFFFF" }]}>
@@ -153,7 +148,6 @@ export default function LogScreen() {
         </View>
       </SafeAreaView>
 
-      {/* MODAL XÁC NHẬN XÓA */}
       <Modal
         visible={isDeleteModalVisible}
         transparent={true}
@@ -232,10 +226,8 @@ const styles = StyleSheet.create({
     fontSize: 16, 
     color: 'rgba(0, 0, 0, 0.5)' 
   },
-  
-  /* --- STYLES CHO KHỐI LOG BOX --- */
   logBoxContainer: {
-    flex: 1,                 // Tự giãn lấy khoảng trống còn lại
+    flex: 1,                
     borderRadius: 24,
     overflow: 'hidden',
     elevation: 4,
@@ -243,7 +235,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.1,
     shadowRadius: 8,
-    marginBottom: 20,        // Tạo khoảng trống dưới đáy cho 2 nút nhấn
+    marginBottom: 20,       
   },
   logBoxOverlay: {
     flex: 1,
@@ -268,7 +260,7 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(0, 0, 0, 0.08)',
   },
   checkboxIcon: {
-    marginRight: 12,         // Khoảng cách từ ô vuông đến chữ
+    marginRight: 12,         
   },
   activityText: {
     flex: 1,
@@ -283,12 +275,10 @@ const styles = StyleSheet.create({
     color: 'rgba(0, 0, 0, 0.45)',
     textAlign: 'right',
   },
-
-  /* --- STYLES CHO 2 NÚT CHỨC NĂNG --- */
   actionButtonsContainer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    gap: 12,                 // Khoảng cách giữa 2 nút
+    gap: 12,                
   },
   actionBtn: {
     flex: 1,
@@ -305,10 +295,10 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
   },
   deleteBtn: {
-    backgroundColor: '#E74C3C', // Nút xóa màu đỏ
+    backgroundColor: '#E74C3C', 
   },
   disabledBtn: {
-    backgroundColor: '#E0E0E0', // Xám mờ khi không có mục nào được chọn
+    backgroundColor: '#E0E0E0', 
     elevation: 0,
   },
   actionBtnText: {
@@ -317,8 +307,6 @@ const styles = StyleSheet.create({
     color: '#2C3E50',
     marginLeft: 8,
   },
-
-  /* --- STYLES CHO MODAL XÓA --- */
   modalOverlay: {
     flex: 1,
     justifyContent: 'center',
@@ -335,7 +323,7 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#E74C3C',        // Tiêu đề màu đỏ cảnh báo
+    color: '#E74C3C',        
     marginBottom: 10,
     textAlign: 'center',
   },

@@ -1,5 +1,5 @@
 export const colors = {
-  success: '#3459c7', // Xanh lá
+  success: '#3459c7', 
   danger: '#FF3B30',  // Đỏ
   warning: '#FF9500', // Cam vàng (đậm hơn để dễ đọc trên nền sáng)
   text: '#1C1C1E',    // Chữ màu đen xám
