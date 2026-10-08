@@ -1,7 +1,7 @@
 """
 Huấn luyện MobileNetV2 phát hiện ngã (fall / non-fall) trên spectrogram micro-Doppler.
 
-Hai cấu hình:
+Hai cấu hình (cùng cách chọn window: fall = chỉ window chứa cú ngã, non-fall = mọi window; xem window_selection.py):
   baseline    : MobileNetV2 pretrained (ImageNet), fine-tune 4 block cuối, không tăng cường dữ liệu
   radar_specaug : như trên + RadarSpecAugment (She, Lou, Ye, IEEE Sensors Letters 2021): frequency disturbance + frequency shift
 
@@ -11,7 +11,7 @@ test) và dự đoán trên mọi window của trial test (để mô phỏng rea
 
 Dữ liệu vào : ai/data/processed/windows.csv (tạo bởi ai/src/image_preprocessing.py + window_selection.py)
 Kết quả ra  : ai/outputs/logs/<out-name>/<cấu hình>_{fold_metrics,histories,stream_probs}.csv + summary.json
-Model cuối  : ai/outputs/checkpoints/mobilenet_v2_<cấu hình>.pt
+Model cuối  : ai/outputs/checkpoints/mobilenet_v2_<tên cấu hình bỏ "_specaug">.pt (radar_specaug -> mobilenet_v2_radar.pt)
 
 Chạy (trong thư mục ai/notebooks):
   python train_model.py                          # cross-validation cả 2 cấu hình (~1.5-2 giờ CPU)
@@ -339,7 +339,7 @@ def cross_validate(name: str, augmentation: str, split: pd.DataFrame = None) -> 
     torch.manual_seed(CONFIG["seed"])
     np.random.seed(CONFIG["seed"])
     all_windows, selected, trials = load_metadata()
-    results = {key: [] for key in RESULT_KEYS}
+    results = {key: [] for key in (*RESULT_KEYS, "val_stream_probs")}   # val_stream_probs: để chọn ngưỡng (calibration) sau huấn luyện
     if split is None:
         split = build_split(trials, selected)
     for fold in sorted(split["fold"].unique()):
@@ -356,6 +356,9 @@ def cross_validate(name: str, augmentation: str, split: pd.DataFrame = None) -> 
 
         stream_df = all_windows[all_windows["trial_id"].isin(test_trials)]
         stream = stream_df[["trial_id", "window_id", "label_id"]].assign(prob=predict(model, stream_df), fold=fold)
+        val_stream_df = all_windows[all_windows["trial_id"].isin(val_trials)]
+        results["val_stream_probs"].append(val_stream_df[["trial_id", "window_id", "label_id"]].assign(
+            prob=predict(model, val_stream_df), fold=fold))
         test_preds = selected_predictions(stream, test_df)
         metrics = classification_metrics(test_preds["label_id"].to_numpy(), test_preds["prob"].to_numpy())
         print(f"  => fold {fold}: best epoch {best_epoch} | test acc {metrics['accuracy']:.3f} "
@@ -429,7 +432,7 @@ def realtime_summary(per_trial: pd.DataFrame) -> dict:
 # ---------------------------------------------------------------
 # Model cuối (toàn bộ dữ liệu) cho Raspberry Pi
 # ---------------------------------------------------------------
-def train_final(name: str, threshold: float = 0.5, consecutive: int = 2) -> Path:
+def train_final(name: str, threshold: float = 0.3, consecutive: int = 3) -> Path:
     torch.manual_seed(CONFIG["seed"])
     np.random.seed(CONFIG["seed"])
     _, selected, trials = load_metadata()
@@ -438,7 +441,7 @@ def train_final(name: str, threshold: float = 0.5, consecutive: int = 2) -> Path
                                           selected[selected["trial_id"].isin(val_trials)],
                                           EXPERIMENTS[name], log_prefix=f"  [final {name}] ")
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
-    path = CHECKPOINT_DIR / f"mobilenet_v2_{name}.pt"
+    path = CHECKPOINT_DIR / f"mobilenet_v2_{name.replace('_specaug', '')}.pt"
     torch.save({"model_state_dict": model.state_dict(), "config": CONFIG, "experiment": name,
                 "best_epoch": best_epoch, "threshold": threshold, "consecutive": consecutive,
                 "input": "224x224 xám -> 3 kênh, chuẩn hóa ImageNet; spectrogram min-max từng window"}, path)

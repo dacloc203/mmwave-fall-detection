@@ -1,8 +1,10 @@
 """
-Bước 2 - Lọc window chứa động tác (window đã được cắt sẵn ở image_preprocessing.py).
+Bước 2 - Lọc window chứa cú ngã (window đã được cắt sẵn ở image_preprocessing.py).
 
-Đây là công cụ hỗ trợ gán nhãn: máy đề xuất window chứa trọn động tác, người duyệt lại qua ảnh duyệt
-và sửa bằng window_overrides.csv. Tiêu chí nhãn: window dùng để train phải CHỨA TRỌN động tác.
+CHỈ áp dụng cho trial nhãn fall: máy đề xuất window chứa trọn cú ngã, người duyệt lại qua ảnh duyệt và sửa bằng
+window_overrides.csv. Trial non-fall: MỌI window đều được chọn (selected = 1, reason = all_nonfall) vì nhãn non-fall
+đúng cho cả trial, không cần tìm động tác. Lý do (chốt 2026-10-06): gán nhãn fall cho window không có cú ngã làm model
+không học được; còn non-fall thì window nào cũng đúng, và real-time sẽ gặp mọi window.
 
 Cách tìm động tác = Power Burst Curve (PBC) của nhóm Amin (Villanova):
   Wu, Zhang, Tao, Amin, IET Radar Sonar Navig. 2015; Amin và cộng sự, IEEE Signal Process. Mag. 2016;
@@ -12,8 +14,7 @@ Cách tìm động tác = Power Burst Curve (PBC) của nhóm Amin (Villanova):
      làm mượt trung bình trượt w = 5 mẫu (như Guendel; dùng cửa sổ đối xứng để không trễ biên).
   2. Ngưỡng = PBC_min + 3% x (PBC_max - PBC_min) của trial (Guendel: "found empirically"),
      tức PBC chuẩn hóa min-max về [0, 1] vượt 0.03 = "đang có động tác".
-  3. Walking (hoạt động tuần hoàn, đi liên tục suốt trial): chọn MỌI window, không dùng ngưỡng.
-  4. Trial có bíp động tác (action_cue_sec):
+  3. Trial fall có bíp động tác (action_cue_sec):
      - đỉnh = điểm cao nhất trong 5 s sau bíp (quy trình thu: bíp ở 4.5 s, trial 12 s);
      - động tác = đoạn liên tục quanh đỉnh vượt ngưỡng: bắt đầu/kết thúc = lúc vượt lên/trở về dưới ngưỡng;
      - chọn MỌI window chứa trọn [bắt đầu, kết thúc]; nếu động tác dài hơn mọi window có thể chứa
@@ -22,10 +23,10 @@ Cách tìm động tác = Power Burst Curve (PBC) của nhóm Amin (Villanova):
   So sánh: --rule sigma = ngưỡng trung vị + 3 x 1.4826 x MAD của đoạn trước bíp (tự đề xuất, không có nguồn
   cùng lĩnh vực; giữ lại để báo cáo so sánh).
 Chọn thủ công: data/processed/person_<id>/window_overrides.csv (trial_id,window_ids,note; khóa theo person_<id> của thư mục chứa file), vd "0;1;2";
-để trống = bỏ cả trial.
+để trống = bỏ cả trial (chỉ có tác dụng với trial fall; override của trial non-fall bị bỏ qua và cảnh báo).
 
 Vào : data/processed/trials.csv + windows.csv (từ image_preprocessing.py), <trial>_FULLTRIAL.npy
-Ra  : windows.csv ghi thêm cột: selected (1 = dùng train), reason, đỉnh động tác (event_time_sec),
+Ra  : windows.csv ghi thêm cột: selected (1 = dùng train/val/test; non-fall: mọi window), reason, đỉnh động tác (event_time_sec),
       bắt đầu/kết thúc (event_start_sec/event_end_sec), ngưỡng (threshold), độ cao đỉnh (peak_score)
       + outputs/figures/window_selection/<trial>.png : ảnh duyệt (spectrogram, PBC + ngưỡng, window chọn)
 Không ghi ảnh nên chạy lại vài giây mỗi khi đổi override / cách chọn.
@@ -57,7 +58,6 @@ DC_HALF_WIDTH = 1             # bỏ bin 0 m/s và 2 bin kề (±0.11 m/s); Guen
 SMOOTH_FRAMES = 5             # trung bình trượt w = 5 mẫu (Guendel, pt. 3.5)
 PBC_THRESHOLD = 0.03          # ngưỡng = min + 3% (max - min) (Guendel, "found empirically")
 CUE_SEARCH_SEC = 5.0          # tìm đỉnh trong 5 s sau bíp (quy trình thu 12 s, bíp ở 4.5 s)
-CONTINUOUS_ACTIVITIES = {"walking"}
 
 # Quy tắc so sánh (--rule sigma, tự đề xuất)
 N_SIGMA = 3.0                 # ngưỡng μ + 3σ
@@ -130,13 +130,6 @@ def select_event_windows(curve, threshold, starts, cue_frame):
     return selected, reasons, info
 
 
-def select_continuous_windows(curve, starts):
-    """Hoạt động tuần hoàn (walking): mọi window đều chứa động tác -> chọn tất cả."""
-    peak = int(np.argmax(curve))
-    info = {"peak": peak, "onset": None, "offset": None, "threshold": None, "peak_score": None}
-    return list(range(len(starts))), {k: "continuous" for k in range(len(starts))}, info
-
-
 def save_review_figure(doppler_columns, curve, rule, starts, selected, info, search_range, trial_id, label,
                        out_path):
     t_end = doppler_columns.shape[0] / FRAME_RATE
@@ -178,28 +171,36 @@ def save_review_figure(doppler_columns, curve, rule, starts, selected, info, sea
 # ---------------------------------------------------------------
 def process_trial(trial: dict, window_rows: list[dict], processed_dir: Path, overrides: dict,
                   fig_dir: Path | None, rule: str = "pbc"):
-    """Ghi cột chọn vào window_rows (các window của trial, đã cắt ở bước 1)."""
+    """Ghi cột chọn vào window_rows (các window của trial, đã cắt ở bước 1).
+
+    Non-fall: chọn mọi window, không tìm động tác. Fall: PBC tìm cú ngã (hoặc override tay)."""
     trial_id = trial["trial_id"]
     key = (trial["person_id"], trial_id)          # trial_id chỉ duy nhất trong từng person
-    doppler_columns = np.load(processed_dir / trial["fulltrial_npy"])
     window_rows.sort(key=lambda r: int(r["window_id"]))
     starts = [int(r["window_id"]) * STRIDE for r in window_rows]
+    empty_info = {"peak": None, "onset": None, "offset": None, "threshold": None, "peak_score": None}
 
-    pbc = power_burst_curve(doppler_columns)
-    cue = trial.get("action_cue_sec") or ""
-    if trial.get("activity") in CONTINUOUS_ACTIVITIES or not cue:
-        search_range = None
-        curve, _ = detection_curve(pbc, 0, "pbc")
-        selected, reasons, info = select_continuous_windows(curve, starts)
+    if trial.get("label") != "fall":
+        info = dict(empty_info, auto_reasons={k: "all_nonfall" for k in range(len(starts))})
+        selected, reasons = list(range(len(starts))), info["auto_reasons"]
+        doppler_columns = curve = search_range = None
     else:
-        cue_frame = int(round(float(cue) * FRAME_RATE))
-        search_range = (cue_frame, min(len(pbc), cue_frame + int(CUE_SEARCH_SEC * FRAME_RATE)))
-        curve, threshold = detection_curve(pbc, cue_frame, rule)
-        selected, reasons, info = select_event_windows(curve, threshold, starts, cue_frame)
-    info["auto_reasons"] = reasons
-    if key in overrides:
-        selected = overrides[key]
-        reasons = {k: "manual_keep" if k in selected else "manual_drop" for k in range(len(starts))}
+        doppler_columns = np.load(processed_dir / trial["fulltrial_npy"])
+        pbc = power_burst_curve(doppler_columns)
+        cue = trial.get("action_cue_sec") or ""
+        if not cue:                               # trial fall không có bíp động tác: không tự tìm được
+            reasons = {k: "no_cue" for k in range(len(starts))}
+            info = dict(empty_info, peak=0, auto_reasons=reasons)
+            selected, curve, search_range = [], (pbc - pbc.min()) / max(pbc.max() - pbc.min(), 1e-12), None
+        else:
+            cue_frame = int(round(float(cue) * FRAME_RATE))
+            search_range = (cue_frame, min(len(pbc), cue_frame + int(CUE_SEARCH_SEC * FRAME_RATE)))
+            curve, threshold = detection_curve(pbc, cue_frame, rule)
+            selected, reasons, info = select_event_windows(curve, threshold, starts, cue_frame)
+            info["auto_reasons"] = reasons
+        if key in overrides:
+            selected = overrides[key]
+            reasons = {k: "manual_keep" if k in selected else "manual_drop" for k in range(len(starts))}
 
     def fmt(value, scale=1.0):
         return "" if value is None else round(float(value) * scale, 3)
@@ -210,7 +211,7 @@ def process_trial(trial: dict, window_rows: list[dict], processed_dir: Path, ove
                  event_start_sec=fmt(info["onset"], 1 / FRAME_RATE),
                  event_end_sec=fmt(None if info["offset"] is None else info["offset"] + 1, 1 / FRAME_RATE),
                  threshold=fmt(info["threshold"]), peak_score=fmt(info["peak_score"]))
-    if fig_dir is not None:
+    if fig_dir is not None and doppler_columns is not None:
         save_review_figure(doppler_columns, curve, rule, starts, selected, info, search_range,
                            trial_id, trial.get("label", ""),
                            fig_dir / f"person_{trial['person_id']}" / f"{trial_id}.png")
@@ -232,7 +233,7 @@ def write_csv(path: Path, rows: list[dict], fieldnames: list[str]):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Bước 2: lọc window chứa động tác")
+    parser = argparse.ArgumentParser(description="Bước 2: lọc window chứa cú ngã (non-fall: chọn mọi window)")
     parser.add_argument("--processed", type=Path, default=DEFAULT_PROCESSED, help="Thư mục dataset (đầu ra bước 1)")
     parser.add_argument("--fig-dir", type=Path, default=DEFAULT_FIG_DIR, help="Thư mục ảnh duyệt")
     parser.add_argument("--no-figures", action="store_true", help="Không lưu ảnh duyệt")
@@ -260,6 +261,10 @@ def main():
     unknown = sorted(set(overrides) - {(t["person_id"], t["trial_id"]) for t in trials})
     for person_id, trial_id in unknown:
         print(f"[CẢNH BÁO] person_{person_id}/window_overrides.csv: không có trial '{trial_id}' (gõ sai tên hoặc trial đã bị exclude)")
+    nonfall_keys = {(t["person_id"], t["trial_id"]) for t in trials if t.get("label") != "fall"}
+    for person_id, trial_id in sorted(set(overrides) & nonfall_keys):
+        print(f"[CẢNH BÁO] person_{person_id}/window_overrides.csv: '{trial_id}' là non-fall -> override bị bỏ qua (non-fall chọn mọi window)")
+        del overrides[(person_id, trial_id)]
     print(f"{len(trials)} trial | {len(overrides) - len(unknown)} trial chọn window thủ công | quy tắc: {args.rule}")
 
     all_rows, to_review = [], []
@@ -272,10 +277,12 @@ def main():
             event = f"động tác {on:4.1f}-{off:4.1f}s"
         elif info["peak_score"] is not None:
             event = "không vượt ngưỡng"
+        elif trial.get("label") != "fall":
+            event = "non-fall: mọi window"
         else:
-            event = "liên tục (walking)"
+            event = "fall không có bíp"
         auto = set(info["auto_reasons"].values())
-        needs_review = (trial["person_id"], trial["trial_id"]) not in overrides and ("max_overlap_event" in auto or auto == {"no_event"})
+        needs_review = trial.get("label") == "fall" and (trial["person_id"], trial["trial_id"]) not in overrides and ("max_overlap_event" in auto or auto <= {"no_event", "no_cue"})
         if needs_review:
             to_review.append(f"p{trial['person_id']}/{trial['trial_id']}")
         flag = "  <-- DUYỆT TAY" if needs_review else ""
