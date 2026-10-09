@@ -7,12 +7,15 @@ sau này thay bằng xm125 (radar thật) mà không đổi phần còn lại.
   python main.py person_2/fall_standing_forward_001 --realtime       # đúng nhịp 10 Hz như radar thật
   python main.py person_2/fall_standing_forward_001 --multiprocess   # 3 process (core 0/1/2), xem workers.py
   python main.py --radar --port /dev/ttyUSB0 --multiprocess         # radar XM125 thật, chạy liên tục đến khi Ctrl+C
+  python main.py --radar --port COM7 --multiprocess --record thu1   # ghi vào recordings/thu1/: thu1.npy (frame thô), thu1.csv (P(fall)), thu1.png
+  python main.py thu1 --multiprocess                                # phát lại bản ghi recordings/thu1/thu1.npy
 """
 import sys
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 import argparse
+import csv
 import functools
 import multiprocessing as mp
 import queue
@@ -22,15 +25,29 @@ from pathlib import Path
 from alert_manager import FallAlarm
 from dsp import FRAME_RATE
 from spectrogram import OnlineSpectrogram
-from sources import PI_ROOT, FileSource, resolve_h5
+from sources import PI_ROOT, RECORDINGS, FileSource, Recorder, resolve_h5
 
 DEFAULT_CKPT = PI_ROOT / "models" / "mobilenet_v2_radar.pt"
 SENSOR_QUEUE_SIZE = 100   # tự chọn: 10 s cột Doppler (10 Hz) để chịu được lúc model nạp hoặc suy luận chậm
 
 
+def save_plot(npy_path, png_path, threshold, checkpoint):
+    """Vẽ <tên>.png cho bản ghi; matplotlib là tùy chọn (thiếu thì bỏ qua, bản ghi vẫn đủ .npy/.csv)."""
+    if not npy_path.exists():
+        return
+    try:
+        if threshold is None:
+            import torch
+            threshold = torch.load(checkpoint, map_location="cpu", weights_only=False).get("threshold", 0.5)
+        from plot_recording import plot_recording
+        plot_recording(npy_path, png_path, threshold)
+    except ImportError as exc:
+        print(f"[plot] bỏ qua vẽ hình ({exc}); vẽ sau bằng: python plot_recording.py {npy_path.stem}", flush=True)
+
+
 def print_row(row):
     k, end_sec, prob, fired, ms_dsp, ms_model = row
-    print(f"window {k}  kết thúc t={end_sec:5.1f}s  P(fall)={prob:.3f}  dsp={ms_dsp:.1f}ms  "
+    print(f"window {k}  end t={end_sec:5.1f}s  P(fall)={prob:.3f}  dsp={ms_dsp:.1f}ms  "
           f"model={ms_model:.0f}ms" + ("   >>> BÁO ĐỘNG NGÃ" if fired else ""), flush=True)
 
 
@@ -104,6 +121,7 @@ def main():
     parser.add_argument("--radar", action="store_true", help="nguồn là radar XM125 thật (xm125.py) thay vì phát lại .h5")
     parser.add_argument("--port", default=None, help="cổng UART của radar (mặc định theo xm125.py)")
     parser.add_argument("--mock", action="store_true", help="với --radar: dùng radar giả của exptool (thử không cần phần cứng)")
+    parser.add_argument("--record", default=None, help="TÊN bản ghi: tạo thư mục recordings/<tên>/ chứa <tên>.npy (frame thô), <tên>.csv (P(fall) từng window), <tên>.png")
     parser.add_argument("--checkpoint", default=str(DEFAULT_CKPT))
     parser.add_argument("--realtime", action="store_true", help="phát đúng nhịp 10 Hz")
     parser.add_argument("--multiprocess", action="store_true", help="3 process (core 0 thu+FFT, core 1 model, core 2 báo động)")
@@ -117,14 +135,33 @@ def main():
         factory, drop = functools.partial(FileSource, resolve_h5(args.target), args.realtime), args.realtime
     else:
         parser.error("cần target (.h5) hoặc --radar")
+    if args.record:
+        name = args.record
+        if Path(name).name != name or name in (".", ".."):
+            parser.error("--record chỉ nhận TÊN (không có dấu / hoặc \), bản ghi nằm ở recordings/<tên>/")
+        folder = RECORDINGS / name
+        if folder.exists() and any(folder.iterdir()):
+            parser.error(f"đã có bản ghi '{name}' ({folder}); chọn tên khác để không ghi đè")
+        folder.mkdir(parents=True, exist_ok=True)
+        factory = functools.partial(Recorder, factory, folder / f"{name}.npy")
     if args.multiprocess:
-        run_multiprocess(factory, args.checkpoint, args.threshold, args.consecutive, drop_when_full=drop)
-        return
-    from inference import FallClassifier
-    clf = FallClassifier(args.checkpoint)
-    run(factory(), clf,
-        clf.threshold if args.threshold is None else args.threshold,
-        args.consecutive or clf.consecutive)
+        rows = run_multiprocess(factory, args.checkpoint, args.threshold, args.consecutive, drop_when_full=drop)
+    else:
+        from inference import FallClassifier
+        clf = FallClassifier(args.checkpoint)
+        source = factory()
+        try:
+            rows = run(source, clf, clf.threshold if args.threshold is None else args.threshold,
+                       args.consecutive or clf.consecutive)
+        finally:
+            if hasattr(source, "close"):
+                source.close()
+    if args.record:
+        with open(folder / f"{name}.csv", "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["window", "end_sec", "prob", "fired", "ms_img", "ms_model"])
+            writer.writerows(rows)
+        save_plot(folder / f"{name}.npy", folder / f"{name}.png", args.threshold, args.checkpoint)
 
 
 if __name__ == "__main__":

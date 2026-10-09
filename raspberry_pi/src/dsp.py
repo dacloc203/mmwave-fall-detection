@@ -12,6 +12,7 @@ import numpy as np
 FRAME_RATE = 10.0           # Hz
 N_FFT = 64                  # = sweeps_per_frame
 SWEEP_RATE = 2800.0         # Hz
+WAVELENGTH = 3e8 / 60.5e9   # m, radar A121 60.5 GHz
 
 
 def remove_dc(frame: np.ndarray) -> np.ndarray:
@@ -33,6 +34,11 @@ def aggregate_range(spectrum_per_bin: np.ndarray) -> np.ndarray:
 def doppler_column(frame: np.ndarray, window: np.ndarray) -> np.ndarray:
     """1 frame I/Q -> 1 cột Doppler (N_FFT,)."""
     return aggregate_range(fft_per_frame(remove_dc(frame), window, N_FFT))
+
+
+def velocity_axis() -> np.ndarray:
+    """Vận tốc (m/s) của từng bin Doppler sau fftshift (~ -3.47..+3.36, bước 0.108); âm = tiến lại gần radar."""
+    return np.fft.fftshift(np.fft.fftfreq(N_FFT, d=1.0 / SWEEP_RATE)) * WAVELENGTH / 2.0
 
 
 def to_db(power: np.ndarray) -> np.ndarray:

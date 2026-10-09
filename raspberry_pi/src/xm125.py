@@ -20,7 +20,7 @@ import numpy as np
 
 from dsp import FRAME_RATE, N_FFT, SWEEP_RATE
 
-DEFAULT_PORT = "/dev/ttyUSB0"   # Windows: "COM7"
+DEFAULT_PORT ="COM7"  #"/dev/ttyUSB0"    
 BAUDRATE = 115200
 RECONNECT_TRIES = 5             # tự chọn: ~vài chục giây thử lại trước khi bỏ cuộc (lúc đó watchdog core 2 đã báo lỗi)
 RECONNECT_WAIT_SEC = 3.0

@@ -7,3 +7,4 @@ acconeer-exptool==7.18.2   # xm125.py (radar thật hoặc --mock)
 # Chỉ để phát lại file .h5 (FileSource) và kiểm tra bằng replay.py:
 h5py
 pandas
+matplotlib   # tùy chọn: main.py --record và plot_recording.py vẽ hình bản ghi

@@ -16,3 +16,6 @@ ai/outputs/figures/
 # React Native / Expo
 node_modules/
 .expo/
+
+# bản ghi radar thô (main.py --record)
+raspberry_pi/recordings/
