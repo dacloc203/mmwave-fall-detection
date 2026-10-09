@@ -138,7 +138,7 @@ def main():
     if args.record:
         name = args.record
         if Path(name).name != name or name in (".", ".."):
-            parser.error("--record chỉ nhận TÊN (không có dấu / hoặc \), bản ghi nằm ở recordings/<tên>/")
+            parser.error("--record chỉ nhận TÊN (không chứa dấu gạch chéo), bản ghi nằm ở recordings/<tên>/")
         folder = RECORDINGS / name
         if folder.exists() and any(folder.iterdir()):
             parser.error(f"đã có bản ghi '{name}' ({folder}); chọn tên khác để không ghi đè")
