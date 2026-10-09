@@ -3,7 +3,6 @@ Vòng lặp chính: nguồn frame I/Q -> DSP online -> MobileNetV2 -> luật bá
 Nguồn frame là bất kỳ iterable nào trả về frame complex (n_sweeps, n_bins): hiện có FileSource (phát lại .h5, sources.py),
 sau này thay bằng xm125 (radar thật) mà không đổi phần còn lại.
 
-  python main.py person_2/fall_standing_forward_001                  # 1 process, phát nhanh
   python main.py person_2/fall_standing_forward_001 --realtime       # đúng nhịp 10 Hz như radar thật
   python main.py person_2/fall_standing_forward_001 --multiprocess   # 3 process (core 0/1/2), xem workers.py
   python main.py --radar --port /dev/ttyUSB0 --multiprocess         # radar XM125 thật, chạy liên tục đến khi Ctrl+C
