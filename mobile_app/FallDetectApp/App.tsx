@@ -11,10 +11,19 @@ import { store } from './src/store/store';
 // 2. Import dịch vụ kết nối MQTT
 import { connectMQTT } from './src/services/mqttService';
 
+// Thêm dòng import Notifee
+import notifee from '@notifee/react-native';
+
 export default function App() {
   
   // 3. Khởi tạo kết nối MQTT chạy ngầm ngay khi App vừa mở
   useEffect(() => {
+    // Yêu cầu quyền thông báo đẩy từ người dùng
+    async function requestNotificationPermission() {
+      await notifee.requestPermission();
+    }
+    requestNotificationPermission();
+
     connectMQTT();
   }, []);
 
