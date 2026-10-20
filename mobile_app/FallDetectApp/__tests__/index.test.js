@@ -1,0 +1,44 @@
+import { AppRegistry } from 'react-native';
+import { getMessaging, setBackgroundMessageHandler } from '@react-native-firebase/messaging';
+import notifee, { AndroidImportance } from '@notifee/react-native';
+import { name as appName } from '../app.json';
+
+jest.mock('../App', () => jest.fn(() => null));
+jest.mock('@react-native-firebase/app', () => ({}));
+// Firebase v26 exposes modular functions, with no default messaging() export.
+jest.mock('@react-native-firebase/messaging', () => ({
+  __esModule: true,
+  getMessaging: jest.fn(() => ({ app: { name: '[DEFAULT]' } })),
+  setBackgroundMessageHandler: jest.fn(),
+}));
+
+let register;
+beforeAll(() => {
+  register = jest.spyOn(AppRegistry, 'registerComponent');
+  require('../index');
+});
+
+afterAll(() => register.mockRestore());
+
+test('registers background messaging and the app using the Firebase v26 API', () => {
+  expect(setBackgroundMessageHandler).toHaveBeenCalledWith(
+    getMessaging.mock.results[0].value,
+    expect.any(Function),
+  );
+  expect(register).toHaveBeenCalledWith(appName, expect.any(Function));
+  expect(register.mock.results[0].type).toBe('return');
+});
+
+test('displays a background fall notification with the received title and body', async () => {
+  const handler = setBackgroundMessageHandler.mock.calls[0][1];
+  const notification = { title: 'Test fall alert', body: 'Radar detected a fall' };
+
+  await handler({ notification });
+
+  expect(notifee.createChannel).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'critical_alert', importance: AndroidImportance.HIGH }),
+  );
+  expect(notifee.displayNotification).toHaveBeenCalledWith(
+    expect.objectContaining(notification),
+  );
+});

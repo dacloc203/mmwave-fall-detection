@@ -4,10 +4,10 @@ import { name as appName } from './app.json';
 
 // Phải import app cốt lõi của Firebase trước
 import '@react-native-firebase/app'; 
-import messaging from '@react-native-firebase/messaging';
+import { getMessaging, setBackgroundMessageHandler } from '@react-native-firebase/messaging';
 import notifee, { AndroidImportance } from '@notifee/react-native';
 
-messaging().setBackgroundMessageHandler(async remoteMessage => {
+setBackgroundMessageHandler(getMessaging(), async remoteMessage => {
   console.log('Đã nhận thông báo ngầm từ Firebase:', remoteMessage);
 
   const channelId = await notifee.createChannel({
