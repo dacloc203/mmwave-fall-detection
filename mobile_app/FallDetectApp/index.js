@@ -4,7 +4,10 @@ import { name as appName } from './app.json';
 
 // Phải import app cốt lõi của Firebase trước
 import '@react-native-firebase/app'; 
-import { getMessaging, setBackgroundMessageHandler } from '@react-native-firebase/messaging';
+import {
+  getMessaging,
+  setBackgroundMessageHandler,
+} from '@react-native-firebase/messaging';
 import notifee, { AndroidImportance } from '@notifee/react-native';
 
 setBackgroundMessageHandler(getMessaging(), async remoteMessage => {

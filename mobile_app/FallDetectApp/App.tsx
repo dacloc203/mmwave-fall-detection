@@ -15,7 +15,10 @@ import { connectMQTT } from './src/services/mqttService';
 // Thêm dòng import Notifee
 import notifee from '@notifee/react-native';
 
-import { getMessaging, subscribeToTopic } from '@react-native-firebase/messaging';
+import {
+  getMessaging,
+  subscribeToTopic,
+} from '@react-native-firebase/messaging';
 
 export default function App() {
   
