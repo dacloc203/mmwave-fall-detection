@@ -15,8 +15,7 @@ import { connectMQTT } from './src/services/mqttService';
 // Thêm dòng import Notifee
 import notifee from '@notifee/react-native';
 
-// @ts-ignore
-import messaging from '@react-native-firebase/messaging';
+import { getMessaging, subscribeToTopic } from '@react-native-firebase/messaging';
 
 export default function App() {
   
@@ -28,7 +27,7 @@ export default function App() {
         await notifee.requestPermission();
         
         // Đăng ký nhận cảnh báo từ topic
-        await messaging().subscribeToTopic('fall_alerts');
+        await subscribeToTopic(getMessaging(), 'fall_alerts');
         console.log('✅ Đã đăng ký thành công Topic: fall_alerts');
       } catch (error) {
         console.error('❌ Lỗi khi khởi tạo Firebase/Notifee:', error);

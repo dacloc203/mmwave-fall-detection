@@ -29,9 +29,11 @@ test('registers background messaging and the app using the Firebase v26 API', ()
   expect(register.mock.results[0].type).toBe('return');
 });
 
-test('displays a background fall notification with the received title and body', async () => {
+test.each([
+  { title: 'Test fall alert', body: 'Radar detected a fall' },
+  undefined,
+])('displays a background fall notification for payload %s', async notification => {
   const handler = setBackgroundMessageHandler.mock.calls[0][1];
-  const notification = { title: 'Test fall alert', body: 'Radar detected a fall' };
 
   await handler({ notification });
 
@@ -39,6 +41,9 @@ test('displays a background fall notification with the received title and body',
     expect.objectContaining({ id: 'critical_alert', importance: AndroidImportance.HIGH }),
   );
   expect(notifee.displayNotification).toHaveBeenCalledWith(
-    expect.objectContaining(notification),
+    expect.objectContaining(notification ?? {
+      title: '⚠️ PHÁT HIỆN TÉ NGÃ!',
+      body: 'Hệ thống radar XM125 vừa ghi nhận sự cố bất thường.',
+    }),
   );
 });
