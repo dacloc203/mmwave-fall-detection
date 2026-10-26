@@ -16,6 +16,7 @@ jest.mock('@react-native-firebase/messaging', () => ({
 
 jest.mock('../src/services/mqttService', () => ({
   connectMQTT: jest.fn(),
+  disconnectMQTT: jest.fn(),
   publishMessage: jest.fn(),
 }));
 
@@ -37,6 +38,8 @@ test.each([false, true])('renders the dashboard and starts MQTT when FCM subscri
     });
 
     expect(renderer!.root.findAllByProps({ children: 'Hệ Thống Giám Sát' }).length).toBeGreaterThan(0);
+    expect(renderer!.root.findAllByProps({ children: 'CHƯA XÁC NHẬN' }).length).toBeGreaterThan(0);
+    expect(renderer!.root.findByProps({ title: 'Nguồn Hệ thống' }).props.onPress).toBeUndefined();
     expect(connectMQTT).toHaveBeenCalledTimes(1);
     expect(getMessaging).toHaveBeenCalledTimes(1);
     expect(subscribeToTopic).toHaveBeenCalledWith(

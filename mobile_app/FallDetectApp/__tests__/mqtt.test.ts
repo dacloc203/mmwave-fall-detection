@@ -1,0 +1,102 @@
+import Paho from 'paho-mqtt';
+import notifee from '@notifee/react-native';
+import { connectMQTT, disconnectMQTT } from '../src/services/mqttService';
+import { store } from '../src/store/store';
+import { clearLogs, setFallAlert } from '../src/store/systemSlice';
+import { flushLogWrites } from '../src/storage/logStorage';
+
+jest.mock('paho-mqtt', () => ({
+  __esModule: true,
+  default: {
+    Client: jest.fn(() => ({
+      connect: jest.fn(), disconnect: jest.fn(), subscribe: jest.fn(),
+      isConnected: jest.fn(() => false),
+    })),
+    Message: jest.fn(),
+  },
+}));
+const client = jest.mocked(Paho.Client).mock.results[0].value;
+const receive = (topic: string, payloadString: string, retained = false) =>
+  client.onMessageArrived({ destinationName: topic, payloadString, retained });
+
+beforeEach(async () => {
+  disconnectMQTT();
+  store.dispatch(clearLogs());
+  store.dispatch(setFallAlert(false));
+  await flushLogWrites();
+  jest.clearAllMocks();
+  client.isConnected.mockReturnValue(false);
+  connectMQTT();
+  client.onConnected();
+  client.isConnected.mockReturnValue(true);
+});
+
+test('retained power/radar snapshots restore status without creating fake events', () => {
+  expect(store.getState().system.isSystemOn).toBeNull();
+  receive('system/power', '1', true);
+  receive('system/radar_status', 'connected', true);
+  expect(store.getState().system.isSystemOn).toBe(true);
+  expect(store.getState().system.radarConnected).toBe(true);
+  expect(store.getState().system.logs).toHaveLength(0);
+  receive('radar/fall_alert', '1', true);
+  expect(store.getState().system.hasFallen).toBe(false);
+  expect(notifee.displayNotification).not.toHaveBeenCalled();
+});
+
+test('live power/fall events are recorded and survive storage', async () => {
+  receive('system/power', '0', true);
+  receive('system/power', '1');
+  receive('radar/fall_alert', '1');
+  await flushLogWrites();
+  expect(store.getState().system.logs).toHaveLength(2);
+  expect(store.getState().system.hasFallen).toBe(true);
+});
+
+test('connection loss invalidates stale state and reconnect re-subscribes', () => {
+  receive('system/power', '1', true);
+  client.onConnectionLost({ errorCode: 1, errorMessage: 'Disconnected' });
+  expect(store.getState().system.isSystemOn).toBeNull();
+  expect(store.getState().system.radarConnected).toBeNull();
+  client.onConnected();
+  expect(client.subscribe).toHaveBeenCalledWith('system/#', { qos: 1 });
+  expect(client.subscribe).toHaveBeenCalledWith('radar/#', { qos: 1 });
+  receive('system/power', '0', true);
+  expect(store.getState().system.isSystemOn).toBe(false);
+});
+
+test('offline availability overrides stale retained power and online refreshes state', () => {
+  receive('system/power', '1', true);
+  receive('system/availability', 'offline', true);
+  receive('system/power', '1', true);
+  expect(store.getState().system.deviceOnline).toBe(false);
+  expect(store.getState().system.isSystemOn).toBeNull();
+  receive('system/availability', 'online');
+  expect(client.subscribe).toHaveBeenCalledWith('system/power', { qos: 1 });
+  receive('system/power', '1', true);
+  expect(store.getState().system.isSystemOn).toBe(true);
+});
+
+test('returning to the foreground requests retained state again', () => {
+  receive('system/power', '1', true);
+  connectMQTT();
+  expect(store.getState().system.isSystemOn).toBeNull();
+  expect(client.connect).toHaveBeenCalledTimes(1);
+});
+
+test('a live snapshot with unchanged power is not a new power event', async () => {
+  receive('system/power', '1', true);
+  receive('system/power', '1');
+  await flushLogWrites();
+  expect(store.getState().system.logs).toHaveLength(0);
+});
+
+test('unmount while connecting does not leave a live connection later', () => {
+  disconnectMQTT();
+  client.isConnected.mockReturnValue(false);
+  connectMQTT();
+  disconnectMQTT();
+  client.disconnect.mockClear();
+  client.onConnected();
+  expect(client.disconnect).toHaveBeenCalledTimes(1);
+  expect(store.getState().system.brokerConnected).toBe(false);
+});

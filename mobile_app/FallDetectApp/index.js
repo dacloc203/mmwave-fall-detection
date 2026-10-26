@@ -8,10 +8,15 @@ import {
   getMessaging,
   setBackgroundMessageHandler,
 } from '@react-native-firebase/messaging';
+import { recordBackgroundAlert } from './src/services/backgroundAlerts';
 import notifee, { AndroidImportance } from '@notifee/react-native';
 
 setBackgroundMessageHandler(getMessaging(), async remoteMessage => {
-  console.log('Đã nhận thông báo ngầm từ Firebase:', remoteMessage);
+  try {
+    await recordBackgroundAlert(remoteMessage);
+  } catch (error) {
+    console.warn('Không thể lưu cảnh báo nền:', error);
+  }
 
   const channelId = await notifee.createChannel({
     id: 'critical_alert',

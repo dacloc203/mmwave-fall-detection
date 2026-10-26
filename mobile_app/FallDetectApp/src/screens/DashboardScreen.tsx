@@ -17,7 +17,7 @@ export default function DashboardScreen() {
   const dispatch = useDispatch();
   
   // Lấy trạng thái thực tế từ Redux Store (cập nhật tự động qua MQTT)
-  const { isSystemOn, radarConnected, hasFallen, brokerConnected} = useSelector((state: RootState) => state.system);
+  const { isSystemOn, radarConnected, hasFallen, brokerConnected, deviceOnline} = useSelector((state: RootState) => state.system);
 
   // Giữ lại state cục bộ cho UI (Modal và tuỳ chọn mạng)
   const [networkType, setNetworkType] = useState<'WIFI' | 'SIM'>('WIFI');
@@ -25,6 +25,7 @@ export default function DashboardScreen() {
 
   // Gửi lệnh bật/tắt nguồn xuống Raspberry Pi
   const handleTogglePower = () => {
+    if (!brokerConnected || isSystemOn === null) return;
     const newState = !isSystemOn;
     publishMessage('app/control/power', newState ? '1' : '0');
   };
@@ -94,11 +95,11 @@ export default function DashboardScreen() {
           <StatusPanel 
             title="Nguồn Hệ thống" 
             subtitle="Raspberry Pi 4"
-            statusText={isSystemOn ? "ĐANG HOẠT ĐỘNG" : "ĐÃ TẮT"} 
-            statusColor={isSystemOn ? colors.success : colors.danger}
+            statusText={deviceOnline === false ? "THIẾT BỊ NGOẠI TUYẾN" : isSystemOn === null ? (brokerConnected ? "ĐANG ĐỒNG BỘ" : "CHƯA XÁC NHẬN") : isSystemOn ? "ĐANG HOẠT ĐỘNG" : "ĐÃ TẮT"}
+            statusColor={isSystemOn === null ? colors.warning : isSystemOn ? colors.success : colors.danger}
             iconName="power-outline"
             iconLabel="Nguồn"
-            onPress={handleTogglePower} 
+            onPress={brokerConnected && isSystemOn !== null ? handleTogglePower : undefined}
           />
 
           {/* Panel Radar: Chuỗi logic hiển thị trạng thái an toàn/mất kết nối/chưa bật nguồn */}
@@ -106,11 +107,15 @@ export default function DashboardScreen() {
             title="Giám sát Té ngã" 
             subtitle="XM125"
             statusText={
-              !isSystemOn ? "CHỜ BẬT NGUỒN" : 
+              deviceOnline === false ? "THIẾT BỊ NGOẠI TUYẾN" :
+              isSystemOn === null ? "CHƯA XÁC NHẬN NGUỒN" :
+              !isSystemOn ? "CHỜ BẬT NGUỒN" :
+              radarConnected === null ? "ĐANG ĐỒNG BỘ RADAR" :
               !radarConnected ? "MẤT TÍN HIỆU" : 
               hasFallen ? "PHÁT HIỆN NGÃ!" : "BÌNH THƯỜNG"
             } 
             statusColor={
+              isSystemOn === null || radarConnected === null ? colors.warning :
               !isSystemOn ? '#7F8C8D' : 
               !radarConnected ? colors.warning : 
               hasFallen ? colors.danger : colors.success

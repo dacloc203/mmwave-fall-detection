@@ -1,6 +1,6 @@
 import Paho from 'paho-mqtt';
 import { store } from '../store/store';
-import { setFallAlert, addLog, setSystemPower, setRadarConnection, setBrokerConnection } from '../store/systemSlice';
+import { setFallAlert, addLog, setSystemPower, setRadarConnection, setBrokerConnection, invalidateDeviceState, setDeviceOnline } from '../store/systemSlice';
 
 import notifee, { AndroidImportance } from '@notifee/react-native';
 // THAY BẰNG IP PUBLIC MÁY CHỦ AWS CỦA BẠN (Ví dụ: '13.229.15.xx')
@@ -8,7 +8,17 @@ const MQTT_BROKER = '15.134.228.181';
 const MQTT_PORT = 9001; // Dùng port WebSockets
 const CLIENT_ID = `app_${Math.random().toString(16).substring(2, 8)}`;
 
-const client = new Paho.Client(MQTT_BROKER, MQTT_PORT, CLIENT_ID);
+const client = new Paho.Client(MQTT_BROKER, MQTT_PORT, CLIENT_ID) as Paho.Client & {
+  onConnected?: () => void;
+};
+let connecting = false;
+let desiredConnection = false;
+
+function subscribeToState() {
+  store.dispatch(invalidateDeviceState());
+  client.subscribe('system/#', { qos: 1 });
+  client.subscribe('radar/#', { qos: 1 });
+}
 
 const triggerFallNotification = async () => {
   // Tạo kênh cảnh báo khẩn cấp (Bắt buộc trên Android)
@@ -37,10 +47,26 @@ const triggerFallNotification = async () => {
 };
 
 export const connectMQTT = () => {
+  desiredConnection = true;
+  if (client.isConnected()) {
+    subscribeToState(); // Re-subscription requests the broker's retained snapshots.
+    return;
+  }
+  if (connecting) return;
+  connecting = true;
+  client.onConnected = () => {
+    connecting = false;
+    if (!desiredConnection) {
+      client.disconnect();
+      return;
+    }
+    store.dispatch(setBrokerConnection(true));
+    subscribeToState();
+  };
   client.onConnectionLost = (responseObject) => {
     if (responseObject.errorCode !== 0) {
       console.log("Mất kết nối MQTT:", responseObject.errorMessage);
-      store.dispatch(setRadarConnection(false)); // Cập nhật giao diện: Mất tín hiệu
+      connecting = true; // Paho owns reconnection after an established connection.
       store.dispatch(setBrokerConnection(false)); // <-- Báo App mất mạng
     }
   };
@@ -52,45 +78,71 @@ export const connectMQTT = () => {
     console.log(`Nhận tín hiệu [${topic}]: ${payload}`);
 
     // Xử lý các kịch bản từ phần cứng gửi lên
-    if (topic === 'system/power') {
+    if (topic === 'system/availability') {
+      if (payload !== 'online' && payload !== 'offline') return;
+      const wasOffline = store.getState().system.deviceOnline === false;
+      store.dispatch(setDeviceOnline(payload === 'online'));
+      if (wasOffline && payload === 'online') {
+        client.subscribe('system/power', { qos: 1 });
+        client.subscribe('system/radar_status', { qos: 1 });
+      }
+    }
+    else if (topic === 'system/power') {
+      if (store.getState().system.deviceOnline === false) return;
+      if (payload !== '1' && payload !== '0') return;
+      const previousPower = store.getState().system.isSystemOn;
       const isOn = payload === '1';
       store.dispatch(setSystemPower(isOn));
 
-      store.dispatch(addLog({
+      if (!message.retained && previousPower !== null && previousPower !== isOn) store.dispatch(addLog({
         id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
-        time: new Date().toLocaleTimeString('vi-VN'),
+        time: new Date().toLocaleString('vi-VN'),
         message: isOn ? 'Hệ thống đã khởi động' : 'Hệ thống đã tắt',
         type: isOn ? 'info' : 'warning'
       }));
     } 
     else if (topic === 'system/radar_status') {
-      store.dispatch(setRadarConnection(payload === 'connected'));
+      if (store.getState().system.deviceOnline === false) return;
+      if (payload === 'connected' || payload === 'disconnected') {
+        store.dispatch(setRadarConnection(payload === 'connected'));
+      }
     }
-    else if (topic === 'radar/fall_alert' && payload === '1') {
+    else if (topic === 'radar/fall_alert' && payload === '1' && !message.retained) {
       store.dispatch(setFallAlert(true));
       store.dispatch(addLog({
         id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
-        time: new Date().toLocaleTimeString('vi-VN'),
+        time: new Date().toLocaleString('vi-VN'),
         message: 'Phát hiện sự cố té ngã!',
         type: 'danger'
       }));
       
       // GỌI HÀM THÔNG BÁO TẠI ĐÂY (Nằm gọn bên trong khối điều kiện này)
-      triggerFallNotification();
+      triggerFallNotification().catch(error => console.warn('Không thể hiển thị thông báo:', error));
     }
   };
-  client.connect({
-    onSuccess: () => {
-      console.log("Đã kết nối tới AWS Broker thành công!");
-      store.dispatch(setBrokerConnection(true)); // <-- Báo App đã online
-      client.subscribe('system/#');
-      client.subscribe('radar/#');
-    },
-    onFailure: (err) => {
-      console.log("Lỗi kết nối MQTT:", err.errorMessage);
-      store.dispatch(setBrokerConnection(false)); // <-- Báo App lỗi mạng
-    }
-  });
+  try {
+    client.connect({
+      reconnect: true,
+      onFailure: err => {
+        connecting = false;
+        store.dispatch(setBrokerConnection(false));
+        console.warn('Không thể kết nối MQTT:', err.errorMessage);
+      },
+    });
+  } catch (error) {
+    connecting = false;
+    store.dispatch(setBrokerConnection(false));
+    console.warn('Không thể khởi tạo MQTT:', error);
+  }
+};
+
+export const disconnectMQTT = () => {
+  desiredConnection = false;
+  if (connecting || client.isConnected()) {
+    try { client.disconnect(); } catch { /* No active socket remains. */ }
+  }
+  connecting = false;
+  store.dispatch(setBrokerConnection(false));
 };
 
 // Hàm hỗ trợ gửi lệnh điều khiển từ App xuống Mạch

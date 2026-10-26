@@ -11,7 +11,7 @@ export default function LogScreen() {
   const dispatch = useDispatch();
   
   // 1. Rút danh sách log thực tế từ Redux Store
-  const logs = useSelector((state: RootState) => state.system.logs);
+  const { logs, historyLoaded, historyError } = useSelector((state: RootState) => state.system);
   
   // 2. Quản lý danh sách các ID đang được chọn
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -21,6 +21,7 @@ export default function LogScreen() {
 
   // Hàm chọn/bỏ chọn 1 mục
   const toggleSelection = (id: string) => {
+    if (!historyLoaded) return;
     setSelectedIds(prev => 
       prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
     );
@@ -28,6 +29,7 @@ export default function LogScreen() {
 
   // Hàm chọn tất cả / bỏ chọn tất cả
   const toggleSelectAll = () => {
+    if (!historyLoaded) return;
     if (selectedIds.length === logs.length && logs.length > 0) {
       setSelectedIds([]); // Nếu đang chọn hết thì bỏ chọn
     } else {
@@ -37,6 +39,7 @@ export default function LogScreen() {
 
   // Hàm thực hiện xóa thông qua Redux
   const confirmDelete = () => {
+    if (!historyLoaded) return;
     dispatch(deleteLogs(selectedIds)); // Đẩy mảng ID cần xóa lên Redux xử lý
     setSelectedIds([]); // Xóa xong thì làm rỗng mảng chọn
     setDeleteModalVisible(false);
@@ -63,6 +66,8 @@ export default function LogScreen() {
           <View style={styles.headerContainer}>
             <Text style={styles.headerTitle}>Nhật ký hoạt động</Text>
             <Text style={styles.headerSubtitle}>Lịch sử cảnh báo hệ thống</Text>
+            {!historyLoaded && <Text>Đang tải nhật ký…</Text>}
+            {historyError && <Text>Không thể đọc hoặc lưu một số nhật ký. Hãy kiểm tra bộ nhớ điện thoại.</Text>}
           </View>
 
           <View style={styles.logBoxContainer}>

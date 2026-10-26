@@ -1,5 +1,6 @@
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import React, { useEffect } from 'react';
+import { AppState } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
 import AppNavigator from './src/navigation/AppNavigator';
@@ -7,10 +8,10 @@ import AppNavigator from './src/navigation/AppNavigator';
 
 // 1. Import Provider của Redux và kho lưu trữ store
 import { Provider } from 'react-redux';
-import { store } from './src/store/store';
+import { store, initializeHistory } from './src/store/store';
 
 // 2. Import dịch vụ kết nối MQTT
-import { connectMQTT } from './src/services/mqttService';
+import { connectMQTT, disconnectMQTT } from './src/services/mqttService';
 
 // Thêm dòng import Notifee
 import notifee from '@notifee/react-native';
@@ -38,7 +39,21 @@ export default function App() {
     }
     setupApp();
     
-    connectMQTT();
+    let mounted = true;
+    const synchronize = () => {
+      void initializeHistory(store, true).then(() => {
+        if (mounted) connectMQTT();
+      });
+    };
+    synchronize();
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') synchronize();
+    });
+    return () => {
+      mounted = false;
+      subscription.remove();
+      disconnectMQTT();
+    };
   }, []);
   return (
     // 4. Bọc Provider ở ngoài cùng để toàn bộ các màn hình đều lấy được dữ liệu từ Store

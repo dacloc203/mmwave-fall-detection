@@ -1,18 +1,22 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 
-interface LogItem {
+export interface LogItem {
   id: string;
   time: string;
+  createdAt?: number;
   message: string;
   type: 'warning' | 'info' | 'danger';
 }
 
 const initialState = {
-  isSystemOn: false,       // Mặc định tắt
-  radarConnected: false,   // Mặc định không có tín hiệu
-  hasFallen: false,        // Trạng thái té ngã
+  isSystemOn: null as boolean | null,
+  radarConnected: null as boolean | null,
+  deviceOnline: null as boolean | null,
+  hasFallen: false,
   brokerConnected: false,
-  logs: [] as LogItem[],   // Mảng nhật ký trống
+  historyLoaded: false,
+  historyError: false,
+  logs: [] as LogItem[],
 };
 
 const systemSlice = createSlice({
@@ -21,10 +25,26 @@ const systemSlice = createSlice({
   reducers: {
     setBrokerConnection: (state, action: PayloadAction<boolean>) => {
       state.brokerConnected = action.payload;
+      if (!action.payload) {
+        state.deviceOnline = null;
+        state.isSystemOn = null;
+        state.radarConnected = null;
+      }
+    },
+    invalidateDeviceState: state => {
+      state.deviceOnline = null;
+      state.isSystemOn = null;
+      state.radarConnected = null;
+    },
+    setDeviceOnline: (state, action: PayloadAction<boolean>) => {
+      state.deviceOnline = action.payload;
+      if (!action.payload) {
+        state.isSystemOn = null;
+        state.radarConnected = null;
+      }
     },
     setSystemPower: (state, action: PayloadAction<boolean>) => {
       state.isSystemOn = action.payload;
-      if (!action.payload) state.radarConnected = false; // Tắt nguồn thì ngắt radar
     },
     setRadarConnection: (state, action: PayloadAction<boolean>) => {
       state.radarConnected = action.payload;
@@ -32,18 +52,33 @@ const systemSlice = createSlice({
     setFallAlert: (state, action: PayloadAction<boolean>) => {
       state.hasFallen = action.payload;
     },
-    addLog: (state, action: PayloadAction<LogItem>) => {
-      state.logs.unshift(action.payload); // Thêm log mới lên đầu mảng
+    addLog: {
+      reducer: (state, action: PayloadAction<LogItem>) => {
+        if (!state.logs.some(log => log.id === action.payload.id)) {
+          state.logs.push(action.payload);
+          state.logs.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+        }
+      },
+      prepare: (log: LogItem) => ({ payload: { ...log, createdAt: log.createdAt ?? Date.now() } }),
     },
-    clearLogs: (state) => {
-      state.logs = [];
+    restoreLogs: (state, action: PayloadAction<LogItem[]>) => {
+      const entries = new Map(action.payload.map(log => [log.id, log]));
+      state.logs.forEach(log => entries.set(log.id, log));
+      state.logs = [...entries.values()].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+      state.historyLoaded = true;
     },
+    setHistoryError: (state, action: PayloadAction<boolean>) => {
+      state.historyError = action.payload;
+    },
+    clearLogs: state => { state.logs = []; },
     deleteLogs: (state, action: PayloadAction<string[]>) => {
-    // Lọc giữ lại những log không nằm trong mảng ID bị xóa
-        state.logs = state.logs.filter(log => !action.payload.includes(log.id));
+      state.logs = state.logs.filter(log => !action.payload.includes(log.id));
     },
   },
 });
 
-export const { setSystemPower, setRadarConnection, setFallAlert, addLog, clearLogs, deleteLogs, setBrokerConnection } = systemSlice.actions;
+export const {
+  setSystemPower, setRadarConnection, setFallAlert, addLog, clearLogs,
+  deleteLogs, setBrokerConnection, invalidateDeviceState, restoreLogs, setHistoryError, setDeviceOnline,
+} = systemSlice.actions;
 export default systemSlice.reducer;
