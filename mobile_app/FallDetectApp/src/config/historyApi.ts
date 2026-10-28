@@ -7,8 +7,14 @@ export interface HistoryApiConfig {
   deviceId: string;
   getAccessToken: () => Promise<string | null>;
 }
+
 export const historyApiConfig: HistoryApiConfig = {
-  baseUrl: '',
-  deviceId: '',
-  getAccessToken: async () => null,
+  // Trỏ đến IP và Port của máy chủ FastAPI trên AWS EC2
+  baseUrl: 'http://15.134.228.181:5000',
+  
+  // Trùng khớp với device_id của hệ thống Raspberry Pi
+  deviceId: 'pi-01',
+  
+  // Trả về token API để xác thực (Khớp với API_SECRET_KEY đã cài trên EC2)
+  getAccessToken: async () => 'appFallDetect',
 };
