@@ -1,5 +1,6 @@
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import React, { useEffect } from 'react';
+import { syncHistory } from './src/services/historySync';
 import { AppState } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
@@ -42,7 +43,10 @@ export default function App() {
     let mounted = true;
     const synchronize = () => {
       void initializeHistory(store, true).then(() => {
-        if (mounted) connectMQTT();
+        if (mounted) {
+          connectMQTT();
+          void syncHistory();
+        }
       });
     };
     synchronize();

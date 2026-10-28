@@ -47,3 +47,14 @@ test.each([
     }),
   );
 });
+
+test('a typed power update does not display the fall alarm fallback', async () => {
+  const handler = setBackgroundMessageHandler.mock.calls[0][1];
+  await handler({ data: {
+    event_id: 'power-notification', device_id: 'pi-01', type: 'power_changed',
+    power: 'true', occurred_at: '2026-10-28T01:00:00Z',
+  } });
+  expect(notifee.displayNotification).toHaveBeenLastCalledWith(expect.objectContaining({
+    title: 'Trạng thái hệ thống', body: 'Hệ thống đã khởi động',
+  }));
+});

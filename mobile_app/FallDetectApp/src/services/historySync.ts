@@ -1,0 +1,78 @@
+import { historyApiConfig, HistoryApiConfig } from '../config/historyApi';
+import { store, initializeHistory, ingestLogs } from '../store/store';
+import { setServerSync } from '../store/systemSlice';
+import { readHistoryCursor, writeHistoryCursor } from '../storage/logStorage';
+import { eventToLog, parseDeviceEvent } from './events';
+
+const inFlight = new WeakMap<typeof store, Promise<void>>();
+export function syncHistory(config: HistoryApiConfig = historyApiConfig, target = store): Promise<void> {
+  const running = inFlight.get(target);
+  if (running) return running;
+  const operation = synchronize(config, target).finally(() => inFlight.delete(target));
+  inFlight.set(target, operation);
+  return operation;
+}
+async function synchronize(config: HistoryApiConfig, target: typeof store) {
+  if (!config.baseUrl && !config.deviceId) {
+    target.dispatch(setServerSync('unconfigured'));
+    return;
+  }
+  try {
+    const base = new URL(config.baseUrl);
+    if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash ||
+        !/^[a-zA-Z0-9_-]{1,128}$/.test(config.deviceId)) throw new Error('Invalid history API configuration');
+    const token = await config.getAccessToken();
+    if (!token) {
+      target.dispatch(setServerSync('auth-required'));
+      return;
+    }
+    await initializeHistory(target);
+    target.dispatch(setServerSync('syncing'));
+    const baseUrl = config.baseUrl.replace(/\/+$/, '');
+    const scope = `${baseUrl}|${config.deviceId}`;
+    let cursor = await readHistoryCursor(scope);
+    // A bound also protects against a broken server returning endless pages.
+    for (let page = 0; page < 50; page++) {
+      const url = `${baseUrl}/v1/devices/${encodeURIComponent(config.deviceId)}/events?limit=100` +
+        (cursor ? `&cursor=${encodeURIComponent(cursor)}` : '');
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      let body;
+      try {
+        const response = await fetch(url, {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        if (response.url && new URL(response.url).origin !== base.origin) throw new Error('Unexpected API origin');
+        if (response.status === 401 || response.status === 403) {
+          target.dispatch(setServerSync('auth-required'));
+          return;
+        }
+        if (!response.ok) throw new Error('History API failed');
+        body = await response.json();
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (!body || !Array.isArray(body.events) || body.events.length > 100 ||
+          typeof body.has_more !== 'boolean' || typeof body.next_cursor !== 'string' ||
+          !body.next_cursor || body.next_cursor.length > 2048 ||
+          (body.has_more && (!body.events.length || body.next_cursor === cursor)) ||
+          (body.events.length && body.next_cursor === cursor)) throw new Error('Invalid history page');
+      // Validate the entire page before writing. Historical events are logs only:
+      // they must never toggle present power or replay an old fall alarm.
+      const logs = body.events.map((event: unknown) => eventToLog(parseDeviceEvent(event, config.deviceId)));
+      await ingestLogs(logs, target);
+      // Advance only after all events in this page are durably saved.
+      await writeHistoryCursor(scope, body.next_cursor);
+      cursor = body.next_cursor;
+      if (!body.has_more) {
+        target.dispatch(setServerSync('ready'));
+        return;
+      }
+    }
+    throw new Error('History page limit reached; retry to continue');
+  } catch {
+    // Never log tokens/response bodies. MQTT/FCM remain independent of API errors.
+    target.dispatch(setServerSync('error'));
+  }
+}

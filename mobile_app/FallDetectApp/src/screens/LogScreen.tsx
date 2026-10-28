@@ -5,13 +5,14 @@ import { BlurView } from '@react-native-community/blur';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { useSelector, useDispatch } from 'react-redux';
 import { RootState } from '../store/store';
+import { syncHistory } from '../services/historySync';
 import { deleteLogs } from '../store/systemSlice';
 
 export default function LogScreen() {
   const dispatch = useDispatch();
   
   // 1. Rút danh sách log thực tế từ Redux Store
-  const { logs, historyLoaded, historyError } = useSelector((state: RootState) => state.system);
+  const { logs, historyLoaded, historyError, serverSync, lastServerSync } = useSelector((state: RootState) => state.system);
   
   // 2. Quản lý danh sách các ID đang được chọn
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -66,6 +67,18 @@ export default function LogScreen() {
           <View style={styles.headerContainer}>
             <Text style={styles.headerTitle}>Nhật ký hoạt động</Text>
             <Text style={styles.headerSubtitle}>Lịch sử cảnh báo hệ thống</Text>
+            <Text>{
+              serverSync === 'unconfigured' ? 'Lịch sử đang lưu trên điện thoại' :
+              serverSync === 'syncing' ? 'Đang đồng bộ lịch sử máy chủ…' :
+              serverSync === 'auth-required' ? 'Chưa xác thực được với máy chủ lịch sử' :
+              serverSync === 'error' ? 'Chưa đồng bộ được máy chủ; nhật ký trên máy vẫn được giữ' :
+              `Đã đồng bộ: ${new Date(lastServerSync!).toLocaleString('vi-VN')}`
+            }</Text>
+            {serverSync !== 'unconfigured' && <TouchableOpacity
+              accessibilityRole="button"
+              disabled={serverSync === 'syncing'}
+              onPress={() => { void syncHistory(); }}
+            ><Text>Đồng bộ lại</Text></TouchableOpacity>}
             {!historyLoaded && <Text>Đang tải nhật ký…</Text>}
             {historyError && <Text>Không thể đọc hoặc lưu một số nhật ký. Hãy kiểm tra bộ nhớ điện thoại.</Text>}
           </View>

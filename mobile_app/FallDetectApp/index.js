@@ -8,7 +8,7 @@ import {
   getMessaging,
   setBackgroundMessageHandler,
 } from '@react-native-firebase/messaging';
-import { recordBackgroundAlert } from './src/services/backgroundAlerts';
+import { recordBackgroundAlert, backgroundNotificationText } from './src/services/backgroundAlerts';
 import notifee, { AndroidImportance } from '@notifee/react-native';
 
 setBackgroundMessageHandler(getMessaging(), async remoteMessage => {
@@ -28,8 +28,7 @@ setBackgroundMessageHandler(getMessaging(), async remoteMessage => {
   });
 
   await notifee.displayNotification({
-    title: remoteMessage.notification?.title || '⚠️ PHÁT HIỆN TÉ NGÃ!',
-    body: remoteMessage.notification?.body || 'Hệ thống radar XM125 vừa ghi nhận sự cố bất thường.',
+    ...backgroundNotificationText(remoteMessage),
     android: {
       channelId,
       importance: AndroidImportance.HIGH,

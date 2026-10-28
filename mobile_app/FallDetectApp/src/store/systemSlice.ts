@@ -16,7 +16,10 @@ const initialState = {
   brokerConnected: false,
   historyLoaded: false,
   historyError: false,
+  serverSync: 'unconfigured' as 'unconfigured' | 'syncing' | 'ready' | 'error' | 'auth-required',
+  lastServerSync: null as number | null,
   logs: [] as LogItem[],
+  hiddenLogIds: [] as string[],
 };
 
 const systemSlice = createSlice({
@@ -54,7 +57,7 @@ const systemSlice = createSlice({
     },
     addLog: {
       reducer: (state, action: PayloadAction<LogItem>) => {
-        if (!state.logs.some(log => log.id === action.payload.id)) {
+        if (!state.hiddenLogIds.includes(action.payload.id) && !state.logs.some(log => log.id === action.payload.id)) {
           state.logs.push(action.payload);
           state.logs.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
         }
@@ -64,14 +67,22 @@ const systemSlice = createSlice({
     restoreLogs: (state, action: PayloadAction<LogItem[]>) => {
       const entries = new Map(action.payload.map(log => [log.id, log]));
       state.logs.forEach(log => entries.set(log.id, log));
-      state.logs = [...entries.values()].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+      state.logs = [...entries.values()].filter(log => !state.hiddenLogIds.includes(log.id)).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
       state.historyLoaded = true;
+    },
+    setServerSync: (state, action: PayloadAction<'unconfigured' | 'syncing' | 'ready' | 'error' | 'auth-required'>) => {
+      state.serverSync = action.payload;
+      if (action.payload === 'ready') state.lastServerSync = Date.now();
     },
     setHistoryError: (state, action: PayloadAction<boolean>) => {
       state.historyError = action.payload;
     },
-    clearLogs: state => { state.logs = []; },
+    clearLogs: state => {
+      state.hiddenLogIds = [...new Set([...state.hiddenLogIds, ...state.logs.map(log => log.id)])];
+      state.logs = [];
+    },
     deleteLogs: (state, action: PayloadAction<string[]>) => {
+      state.hiddenLogIds = [...new Set([...state.hiddenLogIds, ...action.payload])];
       state.logs = state.logs.filter(log => !action.payload.includes(log.id));
     },
   },
@@ -79,6 +90,6 @@ const systemSlice = createSlice({
 
 export const {
   setSystemPower, setRadarConnection, setFallAlert, addLog, clearLogs,
-  deleteLogs, setBrokerConnection, invalidateDeviceState, restoreLogs, setHistoryError, setDeviceOnline,
+  deleteLogs, setBrokerConnection, invalidateDeviceState, restoreLogs, setHistoryError, setDeviceOnline, setServerSync,
 } = systemSlice.actions;
 export default systemSlice.reducer;

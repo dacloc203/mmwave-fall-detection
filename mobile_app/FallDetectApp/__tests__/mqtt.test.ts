@@ -1,5 +1,6 @@
 import Paho from 'paho-mqtt';
 import notifee from '@notifee/react-native';
+import { recordBackgroundAlert } from '../src/services/backgroundAlerts';
 import { connectMQTT, disconnectMQTT } from '../src/services/mqttService';
 import { store } from '../src/store/store';
 import { clearLogs, setFallAlert } from '../src/store/systemSlice';
@@ -99,4 +100,18 @@ test('unmount while connecting does not leave a live connection later', () => {
   client.onConnected();
   expect(client.disconnect).toHaveBeenCalledTimes(1);
   expect(store.getState().system.brokerConnected).toBe(false);
+});
+
+test('structured MQTT and FCM events share a durable ID, including power changes', async () => {
+  const data = {
+    event_id: 'mqtt-shared-power', device_id: 'pi-01', type: 'power_changed',
+    power: true, occurred_at: '2026-10-28T01:00:00Z',
+  };
+  await receive('system/events', JSON.stringify(data));
+  await recordBackgroundAlert({ data: { ...data, power: 'true' } });
+  expect(store.getState().system.logs).toHaveLength(1);
+  expect(store.getState().system.logs[0]).toMatchObject({
+    id: 'event:mqtt-shared-power', message: 'Hệ thống đã khởi động',
+  });
+  expect(store.getState().system.isSystemOn).toBeNull();
 });

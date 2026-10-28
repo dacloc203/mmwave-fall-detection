@@ -64,7 +64,8 @@ retry; nếu thiếu thì dùng `messageId` để chống ghi lại cùng messag
 thêm timestamp sự kiện trong lịch sử server. Không chỉ dựa vào chuỗi giờ của
 điện thoại. MQTT payload `1` hiện không có ID, nên chưa chống trùng một sự kiện
 được giao qua cả MQTT và FCM. Muốn làm việc đó cần nâng giao thức cầu nối để
-hai kênh cùng gửi `event_id`, không suy đoán theo vài giây gần nhau.
+hai kênh cùng gửi `event_id`. App đã nhận thêm JSON trên `system/events` và
+FCM envelope cùng ID; không suy đoán theo vài giây gần nhau.
 
 Không có API/history backend trong repo này. **AsyncStorage không thể phục hồi
 sự kiện mà điện thoại chưa từng nhận được** (mất mạng, FCM không giao message,
@@ -76,12 +77,12 @@ force-stop Android...). Để có lịch sử đầy đủ:
 3. Cung cấp API HTTPS có xác thực và kiểm tra quyền theo thiết bị, phân trang
    theo cursor, sắp xếp ổn định và chống ghi trùng `event_id`.
 4. Sau khi có URL/schema/cơ chế xác thực thực tế, thêm client sync vào app:
-   tải các trang sau cursor lúc mở lại, merge theo ID, chỉ tiến cursor sau khi
-   ghi bền vững thành công. Việc xóa log cục bộ và lịch sử server cần chính sách
-   riêng để tránh log đã xóa tự quay lại sau đồng bộ.
+   client đã có khả năng tải các trang sau cursor lúc mở lại, merge theo ID và
+   chỉ tiến cursor sau khi ghi bền vững thành công. Tombstone cục bộ giữ mục
+   đã xóa không tự quay lại. Cần triển khai server và tích hợp auth để bật client.
 
-Không khai báo endpoint hoặc khóa giả trong app. Phần API này **chưa triển khai**;
-đây là hợp đồng cần hoàn thiện trên AWS, không phải bằng chứng đã đồng bộ server.
+Không khai báo endpoint hoặc khóa giả trong app. Phần server API này **chưa triển khai**;
+client mặc định tắt. Xem hợp đồng và cấu hình tại [ec2-history-api.md](ec2-history-api.md).
 
 Nếu FCM có trường `notification`, Android có thể tự hiển thị nó khi app nền;
 handler Notifee hiện giữ hành vi cũ nên có thể xuất hiện thông báo trùng. Cần

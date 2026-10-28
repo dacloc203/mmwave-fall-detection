@@ -1,7 +1,8 @@
 import Paho from 'paho-mqtt';
-import { store } from '../store/store';
+import { store, ingestLogs } from '../store/store';
 import { setFallAlert, addLog, setSystemPower, setRadarConnection, setBrokerConnection, invalidateDeviceState, setDeviceOnline } from '../store/systemSlice';
 
+import { eventToLog, parseDeviceEvent } from './events';
 import notifee, { AndroidImportance } from '@notifee/react-native';
 // THAY BẰNG IP PUBLIC MÁY CHỦ AWS CỦA BẠN (Ví dụ: '13.229.15.xx')
 const MQTT_BROKER = '15.134.228.181'; 
@@ -78,7 +79,17 @@ export const connectMQTT = () => {
     console.log(`Nhận tín hiệu [${topic}]: ${payload}`);
 
     // Xử lý các kịch bản từ phần cứng gửi lên
-    if (topic === 'system/availability') {
+    if (topic === 'system/events') {
+      // Retained state is not an event; never replay an old alert on subscribe.
+      if (message.retained) return;
+      try {
+        const event = parseDeviceEvent(JSON.parse(payload));
+        return ingestLogs([eventToLog(event)]).catch(error => console.warn('Không thể lưu sự kiện MQTT:', error));
+      } catch {
+        console.warn('Bản tin system/events không đúng định dạng');
+      }
+    }
+    else if (topic === 'system/availability') {
       if (payload !== 'online' && payload !== 'offline') return;
       const wasOffline = store.getState().system.deviceOnline === false;
       store.dispatch(setDeviceOnline(payload === 'online'));

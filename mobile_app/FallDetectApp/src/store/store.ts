@@ -2,14 +2,16 @@ import { configureStore, Middleware } from '@reduxjs/toolkit';
 import systemReducer, {
   addLog, clearLogs, deleteLogs, restoreLogs, setHistoryError,
 } from './systemSlice';
-import { clearSavedLogs, readLogs, removeLogs, saveLog } from '../storage/logStorage';
+import { clearSavedLogs, readLogs, removeLogs, saveLog, mergeSavedLogs } from '../storage/logStorage';
 
 const persistLogs: Middleware = api => next => action => {
+  const clearingIds = clearLogs.match(action)
+    ? (api.getState() as { system: { logs: { id: string }[] } }).system.logs.map(log => log.id) : [];
   const result = next(action);
   let write: Promise<unknown> | undefined;
   if (addLog.match(action)) write = saveLog(action.payload);
   if (deleteLogs.match(action)) write = removeLogs(action.payload);
-  if (clearLogs.match(action)) write = clearSavedLogs();
+  if (clearLogs.match(action)) write = clearSavedLogs(clearingIds);
   write?.catch(error => {
     api.dispatch(setHistoryError(true));
     console.warn('Không thể lưu nhật ký trên điện thoại:', error);
@@ -38,4 +40,10 @@ export function initializeHistory(target = store, refresh = false): Promise<void
   });
   loading.set(target, operation);
   return operation;
+}
+
+export async function ingestLogs(logs: import('./systemSlice').LogItem[], target = store) {
+  await initializeHistory(target);
+  const accepted = await mergeSavedLogs(logs);
+  target.dispatch(restoreLogs(accepted));
 }
