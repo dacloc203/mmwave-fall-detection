@@ -42,7 +42,7 @@ Các hàng sắp xếp timestamp giảm dần, ID số giảm dần khi cùng th
 thị luôn tính lại từ timestamp theo múi giờ thiết bị, không dùng chuỗi giờ cũ
 đã lưu dưới timezone khác. API cần timestamp có Z hoặc offset rõ ràng.
 "Đã đồng bộ" dùng HTTP Date khi có, thay vì trộn giờ máy chủ với đồng hồ
-Android. App so sánh hai đồng hồ và báo lệch đáng kể; không sửa timestamp sự
+Android. App dùng mẫu so sánh đồng hồ cho giờ yêu cầu cục bộ; không sửa timestamp sự
 kiện API hay đồng hồ hệ điều hành. Xem [kiểm tra giờ và mạng](time-and-network.md).
 
 API này chỉ trả 50 hàng mới nhất, chưa có phân trang. Có thể bỏ lỡ lịch sử

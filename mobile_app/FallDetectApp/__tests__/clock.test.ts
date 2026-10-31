@@ -1,19 +1,18 @@
-import { sampleServerClock, clockWarning } from '../src/services/clock';
+import { sampleServerClock } from '../src/services/clock';
 
 const header = 'Sat, 31 Oct 2026 05:38:01 GMT';
 const server = Date.parse(header);
 
-test('clock comparison accounts for request duration and flags both slow and fast phones', () => {
+test('clock comparison accounts for request duration on both slow and fast phones', () => {
   const slow = sampleServerClock(header, server - 51000, server - 50800, 200)!;
   expect(slow.offsetMs).toBe(50900);
-  expect(clockWarning(slow.offsetMs, slow.uncertaintyMs)).toContain('chậm hơn máy chủ');
   const fast = sampleServerClock(header, server + 51000, server + 51200, 200)!;
-  expect(clockWarning(fast.offsetMs, fast.uncertaintyMs)).toContain('nhanh hơn máy chủ');
+  expect(fast.offsetMs).toBe(-51100);
 });
 
-test('normal header precision or absent Date does not produce a spurious warning', () => {
+test('normal clocks have zero measured offset and absent or invalid Date produces no sample', () => {
   const normal = sampleServerClock(header, server - 500, server + 500, 1000)!;
-  expect(clockWarning(normal.offsetMs, normal.uncertaintyMs)).toBeNull();
+  expect(normal.offsetMs).toBe(0);
   expect(sampleServerClock(null, server, server + 10, 10)).toBeNull();
   expect(sampleServerClock('invalid', server, server + 10, 10)).toBeNull();
 });

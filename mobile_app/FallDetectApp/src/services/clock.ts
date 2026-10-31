@@ -32,9 +32,3 @@ export function monotonicTime(): number | null {
   const clock = (globalThis as { performance?: { now?: () => number } }).performance;
   return typeof clock?.now === 'function' ? clock.now() : null;
 }
-
-export function clockWarning(offsetMs: number | null, uncertaintyMs: number | null): string | null {
-  if (offsetMs === null || uncertaintyMs === null || Math.abs(offsetMs) <= 5000 + uncertaintyMs) return null;
-  const seconds = Math.round(Math.abs(offsetMs) / 1000);
-  return `Giờ thiết bị ${offsetMs > 0 ? 'chậm' : 'nhanh'} hơn máy chủ khoảng ${seconds} giây. Hãy bật ngày giờ tự động trong Cài đặt Android.`;
-}

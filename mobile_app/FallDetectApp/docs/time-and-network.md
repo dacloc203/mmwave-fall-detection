@@ -21,8 +21,9 @@
   dùng giờ thiết bị. Tất cả thời điểm vẫn hiển thị theo múi giờ Android.
 - Lấy mẫu chênh lệch server/Android trong cùng HTTP request; ước lượng độ
   không chắc chắn từ độ trễ request và độ chính xác 1 giây của HTTP Date.
-  Chỉ cảnh báo khi chênh quá 5 giây cộng khoảng không chắc chắn. Đây là ngưỡng
-  UX để tránh cảnh báo do mạng/độ phân giải, không phải chuẩn đồng bộ NTP.
+  Mẫu này phục vụ ước tính giờ yêu cầu cục bộ, không phải đồng bộ NTP.
+  Theo yêu cầu giao diện, không hiển thị dòng cảnh báo đồng hồ nhanh/chậm
+  hoặc dòng mô tả nguồn lịch sử; phần đồng bộ hiện thời gian và nút Đồng bộ lại.
   Request trên 10 giây hoặc đồng hồ nhảy trong lúc request không được dùng
   làm mẫu hiệu chỉnh giờ yêu cầu.
 - Không chỉnh timestamp API, không sửa giờ Android và không ép ngày giờ
@@ -64,7 +65,7 @@ $pcAfter = [DateTimeOffset]::UtcNow
 ```
 
 Giờ Android nên nằm gần khoảng PC before/after (có sai số 1 giây của lệnh
-date). Sau đó bấm Đồng bộ lại: cảnh báo chênh lệch phải biến mất hoặc giảm.
+date). Sau đó bấm Đồng bộ lại để kiểm tra thời gian máy chủ trên màn hình.
 
 ## Xác nhận mạng từ Pi và lưu EC2
 
@@ -101,3 +102,26 @@ Thao tác chuyển mạng thật: phải thấy wifi/sim trên topic, sau đó c
 với hai mô tả khác nhau. Khi Pi tự chuyển Wi-Fi sang SIM, chỉ cần xác nhận,
 không cần có một yêu cầu từ app. Nếu không có bản tin/topic hoặc hàng DB thì
 app không thể tạo lịch sử đã xác nhận thay cho Pi/bridge.
+
+## Mô phỏng xác nhận bằng MQTT Explorer
+
+MQTT Explorer là một MQTT client: broker/app có thể nhận bản tin đúng định
+dạng như bản tin từ Pi. Đây là kiểm thử phần mềm, không chứng minh phần cứng
+thật đã đổi đường truyền. Kết nối cùng broker, chọn payload **raw**:
+
+| Topic | Payload | Ý nghĩa |
+| --- | --- | --- |
+| `app/control/network` | `sim` hoặc `wifi` | Yêu cầu đổi mạng, chưa phải xác nhận |
+| `system/network` | `sim` | Mô phỏng thiết bị xác nhận dùng SIM 4G |
+| `system/network` | `wifi` | Mô phỏng thiết bị xác nhận dùng Wi-Fi |
+| `radar/fall_alert` | `1` | Mô phỏng phát hiện ngã, không xác nhận mạng |
+
+Để kiểm tra: giữ app và bridge đang chạy, chọn SIM trên app, rồi publish
+`system/network` với raw `sim`, QoS 1 và Retain bật. App nhận được xác nhận sẽ
+đổi trạng thái sang SIM 4G và hết chờ yêu cầu. Bridge ghi sự kiện live vào DB;
+sau sync xuất hiện thêm log xác nhận mạng bên cạnh log yêu cầu trước đó.
+Không có Pi thì MQTT Explorer đóng vai Pi để gửi phản hồi này.
+
+Retain giúp app mở lại nhận được trạng thái cuối. Bản retained gửi lại khi
+subscribe không phải một thao tác mới và không được ghi thêm thành sự kiện.
+Không bật Retain cho `radar/fall_alert`.
