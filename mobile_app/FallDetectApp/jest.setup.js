@@ -1,5 +1,13 @@
 /* eslint-env jest */
 
+jest.mock('@react-native-firebase/messaging', () => ({
+  __esModule: true,
+  getMessaging: jest.fn(() => ({ app: { name: '[DEFAULT]' } })),
+  subscribeToTopic: jest.fn(async () => {}),
+  unsubscribeFromTopic: jest.fn(async () => {}),
+  setBackgroundMessageHandler: jest.fn(),
+}));
+
 // Unit tests must never call the configured production EC2 API.
 jest.mock('./src/config/historyApi', () => ({
   historyApiConfig: { baseUrl: '', deviceId: '', getAccessToken: async () => null },

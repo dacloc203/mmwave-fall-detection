@@ -6,14 +6,18 @@ import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
 import App from '../App';
 import { connectMQTT } from '../src/services/mqttService';
-import { getMessaging, subscribeToTopic } from '@react-native-firebase/messaging';
-import { AppState, AppStateStatus } from 'react-native';
+import { getMessaging, subscribeToTopic, unsubscribeFromTopic } from '@react-native-firebase/messaging';
+import { AppState, AppStateStatus, StatusBar } from 'react-native';
+import { NavigationContainer } from '@react-navigation/native';
+import notifee from '@notifee/react-native';
+import { defaultSettings, saveAppSettings } from '../src/storage/settingsStorage';
 import { historyApiConfig } from '../src/config/historyApi';
 
 jest.mock('@react-native-firebase/messaging', () => ({
   __esModule: true,
   getMessaging: jest.fn(() => ({ app: { name: '[DEFAULT]' } })),
   subscribeToTopic: jest.fn(() => Promise.resolve()),
+  unsubscribeFromTopic: jest.fn(() => Promise.resolve()),
 }));
 
 jest.mock('../src/services/mqttService', () => ({
@@ -30,6 +34,7 @@ test.each([false, true])('renders the dashboard and starts MQTT when FCM subscri
     jest.mocked(subscribeToTopic).mockRejectedValueOnce(error);
   }
   const logError = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const logWarning = jest.spyOn(console, 'warn').mockImplementation(() => {});
   jest.useFakeTimers();
   let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
   try {
@@ -50,7 +55,7 @@ test.each([false, true])('renders the dashboard and starts MQTT when FCM subscri
       'fall_alerts',
     );
     if (fails) {
-      expect(logError).toHaveBeenCalledWith('❌ Lỗi khi khởi tạo Firebase/Notifee:', error);
+      expect(logWarning).toHaveBeenCalledWith('Chưa cập nhật được đăng ký thông báo; sẽ thử lại khi mở ứng dụng.');
     } else {
       expect(logError).not.toHaveBeenCalled();
     }
@@ -58,6 +63,24 @@ test.each([false, true])('renders the dashboard and starts MQTT when FCM subscri
     await ReactTestRenderer.act(async () => renderer?.unmount());
     jest.useRealTimers();
     logError.mockRestore();
+    logWarning.mockRestore();
+  }
+});
+
+test('reopening with saved dark mode and push disabled does not re-enable the FCM topic', async () => {
+  await saveAppSettings({ theme: 'dark', notificationsEnabled: false });
+  jest.clearAllMocks();
+  let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
+  try {
+    await ReactTestRenderer.act(async () => { renderer = ReactTestRenderer.create(<App />); });
+    expect(unsubscribeFromTopic).toHaveBeenCalledWith(expect.anything(), 'fall_alerts');
+    expect(subscribeToTopic).not.toHaveBeenCalled();
+    expect(notifee.requestPermission).not.toHaveBeenCalled();
+    expect(renderer!.root.findByType(NavigationContainer).props.theme.dark).toBe(true);
+    expect(renderer!.root.findByType(StatusBar).props.barStyle).toBe('light-content');
+  } finally {
+    await ReactTestRenderer.act(async () => { renderer?.unmount(); });
+    await saveAppSettings(defaultSettings);
   }
 });
 

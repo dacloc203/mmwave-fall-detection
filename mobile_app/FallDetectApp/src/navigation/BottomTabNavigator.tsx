@@ -4,12 +4,13 @@ import { createMaterialTopTabNavigator } from '@react-navigation/material-top-ta
 import Icon from 'react-native-vector-icons/Ionicons';
 import DashboardScreen from '../screens/DashboardScreen';
 import LogScreen from '../screens/LogScreen';
-import { colors } from '../theme/colors';
+import { useAppTheme } from '../theme/useAppTheme';
 
 // 2. Khởi tạo Material Top Tab
 const Tab = createMaterialTopTabNavigator();
 
 export default function BottomTabNavigator() {
+  const { colors } = useAppTheme();
   return (
     <Tab.Navigator
       // 3. Ép thanh Tab nằm ở dưới cùng thay vì trên cùng
@@ -24,7 +25,7 @@ export default function BottomTabNavigator() {
           bottom: 20,
           left: 20,
           right: 20,
-          backgroundColor: '#FFFFFF',
+          backgroundColor: colors.surface,
           borderRadius: 25,
           height: 65,
           elevation: 10,

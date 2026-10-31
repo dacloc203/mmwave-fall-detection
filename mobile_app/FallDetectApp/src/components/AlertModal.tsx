@@ -1,6 +1,8 @@
 import React from 'react';
+import { AppColors } from '../theme/colors';
+import { useThemeStyles } from '../theme/useAppTheme';
 import { Modal, View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import { colors } from '../theme/colors';
+
 
 interface AlertModalProps {
   visible: boolean;
@@ -8,6 +10,7 @@ interface AlertModalProps {
 }
 
 export default function AlertModal({ visible, onAcknowledge }: AlertModalProps) {
+  const styles = useThemeStyles(createStyles);
   return (
     <Modal visible={visible} transparent={true} animationType="fade">
       <View style={styles.container}>
@@ -25,7 +28,7 @@ export default function AlertModal({ visible, onAcknowledge }: AlertModalProps) 
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: 'rgba(255, 69, 58, 0.85)', // Nền đỏ mờ
@@ -34,7 +37,7 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   alertBox: {
-    backgroundColor: '#1E1E1E',
+    backgroundColor: colors.surface,
     padding: 30,
     borderRadius: 20,
     alignItems: 'center',
@@ -52,5 +55,5 @@ const styles = StyleSheet.create({
     borderRadius: 30,
     width: '100%',
   },
-  buttonText: { color: '#FFF', fontSize: 16, fontWeight: 'bold', textAlign: 'center' }
+  buttonText: { color: colors.background, fontSize: 16, fontWeight: 'bold', textAlign: 'center' }
 });

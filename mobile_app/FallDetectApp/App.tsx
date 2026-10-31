@@ -2,7 +2,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import React, { useEffect } from 'react';
 import { syncHistory, cancelScheduledHistorySync } from './src/services/historySync';
 import { historyApiConfig } from './src/config/historyApi';
-import { AppState } from 'react-native';
+import { ActivityIndicator, AppState, StatusBar, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
 import AppNavigator from './src/navigation/AppNavigator';
@@ -10,37 +10,22 @@ import AppNavigator from './src/navigation/AppNavigator';
 
 // 1. Import Provider của Redux và kho lưu trữ store
 import { Provider } from 'react-redux';
-import { store, initializeHistory } from './src/store/store';
+import { store, initializeHistory, initializeAppSettings, RootState } from './src/store/store';
+import { useSelector } from 'react-redux';
+import { useAppTheme } from './src/theme/useAppTheme';
+import { syncNotificationSubscription } from './src/services/notifications';
 
 // 2. Import dịch vụ kết nối MQTT
 import { connectMQTT, disconnectMQTT } from './src/services/mqttService';
-
-// Thêm dòng import Notifee
-import notifee from '@notifee/react-native';
-
-import {
-  getMessaging,
-  subscribeToTopic,
-} from '@react-native-firebase/messaging';
 
 export default function App() {
   
   // 3. Khởi tạo kết nối MQTT chạy ngầm ngay khi App vừa mở
   useEffect(() => {
-    async function setupApp() {
-      try {
-        // Xin quyền thông báo (bắt buộc trên Android 13+)
-        await notifee.requestPermission();
-        
-        // Đăng ký nhận cảnh báo từ topic
-        await subscribeToTopic(getMessaging(), 'fall_alerts');
-        console.log('✅ Đã đăng ký thành công Topic: fall_alerts');
-      } catch (error) {
-        console.error('❌ Lỗi khi khởi tạo Firebase/Notifee:', error);
-      }
-    }
-    setupApp();
-    
+    void initializeAppSettings().then(() => syncNotificationSubscription(true)).catch(() => {
+      console.warn('Chưa cập nhật được đăng ký thông báo; sẽ thử lại khi mở ứng dụng.');
+    });
+
     let mounted = true;
     let active = AppState.currentState !== 'background' && AppState.currentState !== 'inactive';
     let polling: ReturnType<typeof setInterval> | undefined;
@@ -63,7 +48,10 @@ export default function App() {
     synchronize();
     const subscription = AppState.addEventListener('change', state => {
       active = state === 'active';
-      if (state === 'active') synchronize();
+      if (state === 'active') {
+        synchronize();
+        void syncNotificationSubscription().catch(() => console.warn('Chưa cập nhật được đăng ký thông báo.'));
+      }
       else stopPolling();
     });
     return () => {
@@ -78,11 +66,22 @@ export default function App() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <Provider store={store}>
         <SafeAreaProvider>
-          <NavigationContainer>
-            <AppNavigator />
-          </NavigationContainer>
+          <ThemedNavigation />
         </SafeAreaProvider>
       </Provider>
     </GestureHandlerRootView>
+  );
+}
+
+
+function ThemedNavigation() {
+  const theme = useAppTheme();
+  const loaded = useSelector((state: RootState) => state.settings.loaded);
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+      <StatusBar barStyle={theme.dark ? 'light-content' : 'dark-content'} />
+      {loaded ? <NavigationContainer theme={theme.navigation}><AppNavigator /></NavigationContainer> :
+        <ActivityIndicator accessibilityLabel="Đang tải cài đặt" style={{ flex: 1 }} color={theme.colors.success} />}
+    </View>
   );
 }

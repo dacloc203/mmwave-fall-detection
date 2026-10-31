@@ -9,8 +9,12 @@ import { syncHistory } from '../services/historySync';
 import { deleteLogs } from '../store/systemSlice';
 import { usesServerHistory } from '../config/historyApi';
 import { formatLogTime, visibleLogs } from '../services/logOrder';
+import { AppColors } from '../theme/colors';
+import { useAppTheme, useThemeStyles } from '../theme/useAppTheme';
 
 export default function LogScreen() {
+  const { colors, dark } = useAppTheme();
+  const styles = useThemeStyles(createStyles);
   const dispatch = useDispatch();
   
   // 1. Rút danh sách log thực tế từ Redux Store
@@ -71,7 +75,7 @@ export default function LogScreen() {
           <View style={styles.headerContainer}>
             <Text style={styles.headerTitle}>Nhật ký hoạt động</Text>
             <Text style={styles.headerSubtitle}>Lịch sử cảnh báo hệ thống</Text>
-            <Text>{
+            <Text style={{ color: colors.textSecondary }}>{
               lastServerSync !== null ? `Đã đồng bộ (giờ ${lastServerSyncClock === 'server' ? 'máy chủ' : 'thiết bị'}): ${formatLogTime(lastServerSync)}` :
               serverSync === 'unconfigured' ? 'Lịch sử đang lưu trên điện thoại' :
               serverSync === 'syncing' ? 'Đang đồng bộ lịch sử máy chủ…' :
@@ -83,17 +87,17 @@ export default function LogScreen() {
               accessibilityRole="button"
               disabled={serverSync === 'syncing'}
               onPress={() => { void syncHistory(); }}
-            ><Text>Đồng bộ lại</Text></TouchableOpacity>}
-            {!historyLoaded && <Text>Đang tải nhật ký…</Text>}
-            {historyError && <Text>Không thể đọc hoặc lưu một số nhật ký. Hãy kiểm tra bộ nhớ điện thoại.</Text>}
+            ><Text style={{ color: colors.success }}>Đồng bộ lại</Text></TouchableOpacity>}
+            {!historyLoaded && <Text style={{ color: colors.textSecondary }}>Đang tải nhật ký…</Text>}
+            {historyError && <Text style={{ color: colors.danger }}>Không thể đọc hoặc lưu một số nhật ký. Hãy kiểm tra bộ nhớ điện thoại.</Text>}
           </View>
 
           <View style={styles.logBoxContainer}>
             <BlurView
               style={StyleSheet.absoluteFill}
-              blurType="light"
+              blurType={dark ? 'dark' : 'light'}
               blurAmount={15}
-              reducedTransparencyFallbackColor="#E5E5EA"
+              reducedTransparencyFallbackColor={colors.surface}
             />
             
             <View style={styles.logBoxOverlay}>
@@ -126,8 +130,8 @@ export default function LogScreen() {
                           <Text
                             style={[
                               styles.activityText,
-                              isSelected && { color: '#007AFF' },
-                              (!isSelected && isDanger) && { color: '#E74C3C' }
+                              isSelected && { color: colors.success },
+                              (!isSelected && isDanger) && { color: colors.danger }
                             ]}
                             numberOfLines={2}
                           >
@@ -154,7 +158,7 @@ export default function LogScreen() {
               activeOpacity={0.7} 
               onPress={toggleSelectAll}
             >
-              <Icon name="checkmark-done-outline" size={20} color="#2C3E50" />
+              <Icon name="checkmark-done-outline" size={20} color={colors.text} />
               <Text style={styles.actionBtnText}>
                 {selectedIds.length === logs.length && logs.length > 0 ? "Bỏ chọn" : "Chọn tất cả"}
               </Text>
@@ -166,8 +170,8 @@ export default function LogScreen() {
               onPress={() => setDeleteModalVisible(true)}
               disabled={selectedIds.length === 0}
             >
-              <Icon name="trash-outline" size={20} color={selectedIds.length === 0 ? "#95A5A6" : "#FFFFFF"} />
-              <Text style={[styles.actionBtnText, { color: selectedIds.length === 0 ? "#95A5A6" : "#FFFFFF" }]}>
+              <Icon name="trash-outline" size={20} color={selectedIds.length === 0 ? colors.muted : colors.background} />
+              <Text style={[styles.actionBtnText, { color: selectedIds.length === 0 ? colors.muted : colors.background }]}>
                 Xóa ({selectedIds.length})
               </Text>
             </TouchableOpacity>
@@ -184,7 +188,7 @@ export default function LogScreen() {
       >
         <TouchableWithoutFeedback onPress={() => setDeleteModalVisible(false)}>
           <View style={styles.modalOverlay}>
-            <BlurView style={StyleSheet.absoluteFill} blurType="dark" blurAmount={5} reducedTransparencyFallbackColor="rgba(0,0,0,0.6)" />
+            <BlurView style={StyleSheet.absoluteFill} blurType="dark" blurAmount={5} reducedTransparencyFallbackColor={colors.overlay} />
             
             <TouchableWithoutFeedback>
               <View style={styles.modalContent}>
@@ -212,10 +216,10 @@ export default function LogScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) => StyleSheet.create({
   background: { 
     flex: 1, 
-    backgroundColor: '#F0F2F5' 
+    backgroundColor: colors.background
   },
   logoContainer: {
     position: 'absolute',
@@ -247,12 +251,12 @@ const styles = StyleSheet.create({
   headerTitle: { 
     fontSize: 28, 
     fontWeight: 'bold', 
-    color: '#000000',
+    color: colors.text,
     marginBottom: 8 
   },
   headerSubtitle: { 
     fontSize: 16, 
-    color: 'rgba(0, 0, 0, 0.5)' 
+    color: colors.textSecondary
   },
   logBoxContainer: {
     flex: 1,                
@@ -267,14 +271,14 @@ const styles = StyleSheet.create({
   },
   logBoxOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(230, 230, 235, 0.45)',
+    backgroundColor: colors.logOverlay,
   },
   scrollContent: {
     padding: 20,
   },
   emptyText: {
     textAlign: 'center',
-    color: 'rgba(0,0,0,0.5)',
+    color: colors.textSecondary,
     marginTop: 40,
     fontStyle: 'italic',
   },
@@ -285,7 +289,7 @@ const styles = StyleSheet.create({
   },
   borderBottom: {
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(0, 0, 0, 0.08)',
+    borderBottomColor: colors.border,
   },
   checkboxIcon: {
     marginRight: 12,         
@@ -296,18 +300,18 @@ const styles = StyleSheet.create({
   },
   requestText: {
     fontSize: 11,
-    color: '#666666',
+    color: colors.textSecondary,
     marginTop: 4,
   },
   activityText: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#000000',
+    color: colors.text,
   },
   timeText: {
     fontSize: 13,
     fontWeight: '400',
-    color: 'rgba(0, 0, 0, 0.45)',
+    color: colors.textSecondary,
     textAlign: 'right',
   },
   actionButtonsContainer: {
@@ -320,7 +324,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     paddingVertical: 14,
     borderRadius: 16,
     elevation: 2,
@@ -330,16 +334,16 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
   },
   deleteBtn: {
-    backgroundColor: '#E74C3C', 
+    backgroundColor: colors.danger,
   },
   disabledBtn: {
-    backgroundColor: '#E0E0E0', 
+    backgroundColor: colors.border,
     elevation: 0,
   },
   actionBtnText: {
     fontSize: 15,
     fontWeight: 'bold',
-    color: '#2C3E50',
+    color: colors.text,
     marginLeft: 8,
   },
   modalOverlay: {
@@ -350,7 +354,7 @@ const styles = StyleSheet.create({
   },
   modalContent: {
     width: '100%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 24,
     padding: 24,
     elevation: 10,
@@ -358,13 +362,13 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#E74C3C',        
+    color: colors.danger,
     marginBottom: 10,
     textAlign: 'center',
   },
   modalMessage: {
     fontSize: 15,
-    color: '#2C3E50',
+    color: colors.text,
     textAlign: 'center',
     marginBottom: 24,
     lineHeight: 22,
@@ -375,7 +379,7 @@ const styles = StyleSheet.create({
   },
   cancelBtn: {
     flex: 1,
-    backgroundColor: '#F0F2F5',
+    backgroundColor: colors.background,
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
@@ -383,11 +387,11 @@ const styles = StyleSheet.create({
   cancelBtnText: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#7F8C8D',
+    color: colors.textSecondary,
   },
   confirmDeleteBtn: {
     flex: 1,
-    backgroundColor: '#E74C3C',
+    backgroundColor: colors.danger,
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
@@ -395,6 +399,6 @@ const styles = StyleSheet.create({
   confirmDeleteBtnText: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#FFFFFF',
+    color: colors.surface,
   }
 });

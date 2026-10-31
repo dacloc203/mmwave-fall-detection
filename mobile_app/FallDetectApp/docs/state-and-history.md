@@ -95,10 +95,10 @@ force-stop Android...). Để có lịch sử đầy đủ:
 Không khai báo endpoint hoặc khóa giả trong app. Phần server API này **chưa triển khai**;
 client mặc định tắt. Xem hợp đồng và cấu hình tại [ec2-history-api.md](ec2-history-api.md).
 
-Nếu FCM có trường `notification`, Android có thể tự hiển thị nó khi app nền;
-handler Notifee hiện giữ hành vi cũ nên có thể xuất hiện thông báo trùng. Cần
-chốt payload: dùng notification do hệ điều hành quản lý hoặc data-only với
-Android priority high + Notifee. Không thay đổi cách gửi trên production khi
+Nếu FCM có trường `notification`, Android tự hiển thị nó khi app nền;
+handler hiện không gọi Notifee thêm lần nữa. Data-only được hiển thị bằng
+Notifee sau khi kiểm tra lựa chọn bật/tắt đã lưu. Xem [cài đặt ứng dụng](app-settings.md).
+Không thay đổi cách gửi trên production khi
 chưa thử đủ foreground/background/vuốt đóng, và không coi FCM là giao hàng
 đảm bảo. App force-stop trong Settings khác với vuốt khỏi đa nhiệm.
 

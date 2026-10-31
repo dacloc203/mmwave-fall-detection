@@ -9,6 +9,7 @@ import { historyApiConfig } from '../src/config/historyApi';
 import * as historySync from '../src/services/historySync';
 import { visibleLogs } from '../src/services/logOrder';
 import * as clock from '../src/services/clock';
+import { defaultSettings, saveAppSettings } from '../src/storage/settingsStorage';
 
 jest.mock('paho-mqtt', () => ({
   __esModule: true,
@@ -25,6 +26,7 @@ const receive = (topic: string, payloadString: string, retained = false) =>
   client.onMessageArrived({ destinationName: topic, payloadString, retained });
 
 beforeEach(async () => {
+  await saveAppSettings(defaultSettings);
   historyApiConfig.baseUrl = '';
   historyApiConfig.deviceId = '';
   historyApiConfig.format = 'cursor';
@@ -37,6 +39,15 @@ beforeEach(async () => {
   connectMQTT();
   client.onConnected();
   client.isConnected.mockReturnValue(true);
+});
+
+test('disabling push keeps live fall state and durable logs while suppressing the MQTT notification', async () => {
+  await saveAppSettings({ notificationsEnabled: false });
+  receive('radar/fall_alert', '1');
+  await flushLogWrites();
+  expect(store.getState().system.hasFallen).toBe(true);
+  expect(store.getState().system.logs).toEqual([expect.objectContaining({ type: 'danger' })]);
+  expect(notifee.displayNotification).not.toHaveBeenCalled();
 });
 
 test('server history mode excludes local alert backups from its timeline; fall notifications still work', async () => {

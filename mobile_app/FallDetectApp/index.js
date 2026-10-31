@@ -9,7 +9,9 @@ import {
   setBackgroundMessageHandler,
 } from '@react-native-firebase/messaging';
 import { recordBackgroundAlert, backgroundNotificationText } from './src/services/backgroundAlerts';
-import notifee, { AndroidImportance } from '@notifee/react-native';
+import notifee from '@notifee/react-native';
+import { readAppSettings } from './src/storage/settingsStorage';
+import { displayAlertNotification } from './src/services/notifications';
 
 setBackgroundMessageHandler(getMessaging(), async remoteMessage => {
   try {
@@ -18,26 +20,18 @@ setBackgroundMessageHandler(getMessaging(), async remoteMessage => {
     console.warn('Không thể lưu cảnh báo nền:', error);
   }
 
-  const channelId = await notifee.createChannel({
-    id: 'critical_alert',
-    name: 'Cảnh báo khẩn cấp',
-    importance: AndroidImportance.HIGH,
-    sound: 'default',
-    vibration: true,
-    vibrationPattern: [300, 500, 300, 500],
-  });
-
-  await notifee.displayNotification({
-    ...backgroundNotificationText(remoteMessage),
-    android: {
-      channelId,
-      importance: AndroidImportance.HIGH,
-      color: '#E74C3C',
-      pressAction: {
-        id: 'default',
-      },
-    },
-  });
+  try {
+    if (!(await readAppSettings()).notificationsEnabled) {
+      await notifee.cancelAllNotifications();
+      return;
+    }
+    // notification payloads are already displayed by Android/iOS in the
+    // background. Only render data-only messages here, avoiding double alerts.
+    if (remoteMessage.notification) return;
+    await displayAlertNotification(backgroundNotificationText(remoteMessage));
+  } catch (error) {
+    console.warn('Không thể hiển thị cảnh báo nền:', error);
+  }
 });
 
 AppRegistry.registerComponent(appName, () => App);

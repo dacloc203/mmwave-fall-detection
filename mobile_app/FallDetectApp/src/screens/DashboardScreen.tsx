@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, ScrollView, StyleSheet, Text, StatusBar, Image, Modal, TouchableOpacity, TouchableWithoutFeedback } from 'react-native';
+import { View, ScrollView, StyleSheet, Text, Image, Modal, TouchableOpacity, TouchableWithoutFeedback } from 'react-native';
 import { BlurView } from '@react-native-community/blur'; 
 import Icon from 'react-native-vector-icons/Ionicons'; 
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -12,9 +12,12 @@ import type { NetworkType } from '../services/network';
 import StatusPanel from '../components/StatusPanel';
 import GlassCard from '../components/GlassCard';
 import AlertModal from '../components/AlertModal';
-import { colors } from '../theme/colors';
+import { AppColors } from '../theme/colors';
+import { useAppTheme, useThemeStyles } from '../theme/useAppTheme';
 
 export default function DashboardScreen() {
+  const { colors, dark } = useAppTheme();
+  const styles = useThemeStyles(createStyles);
   const dispatch = useDispatch();
   
   // Lấy trạng thái thực tế từ Redux Store (cập nhật tự động qua MQTT)
@@ -49,8 +52,6 @@ export default function DashboardScreen() {
 
   return (
     <View style={styles.background}>
-      {/* @ts-ignore */}
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent={true} />
       
       <View style={styles.logoContainer}>
         <Image 
@@ -113,7 +114,7 @@ export default function DashboardScreen() {
             } 
             statusColor={
               isSystemOn === null || radarConnected === null ? colors.warning :
-              !isSystemOn ? '#7F8C8D' : 
+              !isSystemOn ? colors.muted :
               !radarConnected ? colors.warning : 
               hasFallen ? colors.danger : colors.success
             }
@@ -151,18 +152,18 @@ export default function DashboardScreen() {
         <TouchableWithoutFeedback onPress={() => setNetworkModalVisible(false)}>
           <View style={styles.modalOverlay}>
             
-            <BlurView style={StyleSheet.absoluteFill} blurType="dark" blurAmount={5} reducedTransparencyFallbackColor="rgba(0,0,0,0.6)" />
+            <BlurView style={StyleSheet.absoluteFill} blurType={dark ? 'dark' : 'light'} blurAmount={5} reducedTransparencyFallbackColor={colors.overlay} />
             
             <TouchableWithoutFeedback>
               <View style={styles.modalContent}>
                 <Text style={styles.modalTitle}>Chọn mạng kết nối</Text>
-                {networkError && <Text>{networkError}</Text>}
+                {networkError && <Text style={{ color: colors.danger }}>{networkError}</Text>}
                 
                 <TouchableOpacity 
                   style={[styles.networkOption, networkType === 'wifi' && styles.networkOptionActive]}
                   onPress={() => handleNetworkChange('wifi')}
                 >
-                  <Icon name="wifi" size={24} color={networkType === 'wifi' ? colors.success : '#7F8C8D'} />
+                  <Icon name="wifi" size={24} color={networkType === 'wifi' ? colors.success : colors.muted} />
                   <Text style={[styles.networkOptionText, networkType === 'wifi' && {color: colors.success, fontWeight: 'bold'}]}>
                     Mạng WiFi (Mặc định)
                   </Text>
@@ -172,7 +173,7 @@ export default function DashboardScreen() {
                   style={[styles.networkOption, networkType === 'sim' && styles.networkOptionActive]}
                   onPress={() => handleNetworkChange('sim')}
                 >
-                  <Icon name="cellular" size={24} color={networkType === 'sim' ? colors.warning : '#7F8C8D'} />
+                  <Icon name="cellular" size={24} color={networkType === 'sim' ? colors.warning : colors.muted} />
                   <Text style={[styles.networkOptionText, networkType === 'sim' && {color: colors.warning, fontWeight: 'bold'}]}>
                     Mạng 4G (SIM A7680C)
                   </Text>
@@ -190,10 +191,10 @@ export default function DashboardScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) => StyleSheet.create({
   background: {
     flex: 1,
-    backgroundColor: '#F0F2F5',
+    backgroundColor: colors.background,
   },
   logoContainer: {
     position: 'absolute',
@@ -233,13 +234,13 @@ const styles = StyleSheet.create({
     color: colors.textSecondary 
   },
   alertCard: { 
-    backgroundColor: '#FFF8D6', 
-    borderColor: '#FFE58F', 
+    backgroundColor: colors.warningBackground,
+    borderColor: colors.warning,
     borderWidth: 1, 
     elevation: 1 
   },
   alertText: { 
-    color: '#D97706', 
+    color: colors.warningText,
     fontSize: 15, 
     fontWeight: '600', 
     lineHeight: 22 
@@ -252,7 +253,7 @@ const styles = StyleSheet.create({
   },
   modalContent: {
     width: '100%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 24,
     padding: 24,
     shadowColor: '#000',
@@ -264,7 +265,7 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#2C3E50',
+    color: colors.text,
     marginBottom: 20,
     textAlign: 'center',
   },
@@ -273,14 +274,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 16,
     borderRadius: 16,
-    backgroundColor: '#F7F9FC',
+    backgroundColor: colors.raised,
     marginBottom: 12,
     borderWidth: 1,
     borderColor: 'transparent',
   },
   networkOptionActive: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E0E0E0',
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
@@ -290,7 +291,7 @@ const styles = StyleSheet.create({
   networkOptionText: {
     fontSize: 16,
     marginLeft: 16,
-    color: '#2C3E50',
+    color: colors.text,
   },
   brokerStatusBadge: {
     flexDirection: 'row',
@@ -303,12 +304,12 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start', // Ôm sát text thay vì kéo dài hết màn hình
   },
   brokerConnected: {
-    backgroundColor: '#E8F5E9',
-    borderColor: '#C8E6C9',
+    backgroundColor: colors.onlineBackground,
+    borderColor: colors.border,
   },
   brokerDisconnected: {
-    backgroundColor: '#FFEBEE',
-    borderColor: '#FFCDD2',
+    backgroundColor: colors.offlineBackground,
+    borderColor: colors.border,
   },
   statusDot: {
     width: 8,
@@ -317,19 +318,19 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   dotConnected: {
-    backgroundColor: '#4CAF50',
+    backgroundColor: colors.onlineText,
   },
   dotDisconnected: {
-    backgroundColor: '#F44336',
+    backgroundColor: colors.offlineText,
   },
   brokerStatusText: {
     fontSize: 13,
     fontWeight: '600',
   },
   textConnected: {
-    color: '#2E7D32',
+    color: colors.onlineText,
   },
   textDisconnected: {
-    color: '#C62828',
+    color: colors.offlineText,
   },
 });

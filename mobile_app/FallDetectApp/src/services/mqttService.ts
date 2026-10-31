@@ -8,7 +8,7 @@ import { scheduleHistorySync, cancelScheduledHistorySync } from './historySync';
 import { NetworkType, parseNetwork, networkLabel } from './network';
 import { formatLogTime } from './logOrder';
 import { monotonicTime } from './clock';
-import notifee, { AndroidImportance } from '@notifee/react-native';
+import { displayAlertNotification } from './notifications';
 // THAY BẰNG IP PUBLIC MÁY CHỦ AWS CỦA BẠN (Ví dụ: '13.229.15.xx')
 const MQTT_BROKER = '15.134.228.181'; 
 const MQTT_PORT = 9001; // Dùng port WebSockets
@@ -26,31 +26,10 @@ function subscribeToState() {
   client.subscribe('radar/#', { qos: 1 });
 }
 
-const triggerFallNotification = async () => {
-  // Tạo kênh cảnh báo khẩn cấp (Bắt buộc trên Android)
-  const channelId = await notifee.createChannel({
-    id: 'critical_alert',
-    name: 'Cảnh báo khẩn cấp',
-    importance: AndroidImportance.HIGH,
-    sound: 'default',
-    vibration: true,
-    vibrationPattern: [300, 500, 300, 500], // Tạo nhịp rung mạnh và chớp nhoáng
-  });
-
-  // Đẩy thông báo lên màn hình khóa/trung tâm thông báo
-  await notifee.displayNotification({
-    title: '⚠️ PHÁT HIỆN TÉ NGÃ!',
-    body: 'Hệ thống radar XM125 vừa ghi nhận sự cố bất thường.',
-    android: {
-      channelId,
-      importance: AndroidImportance.HIGH,
-      color: '#E74C3C', 
-      pressAction: {
-        id: 'default', // Bấm vào thông báo sẽ tự động mở lại App
-      },
-    },
-  });
-};
+const triggerFallNotification = () => displayAlertNotification({
+  title: '⚠️ PHÁT HIỆN TÉ NGÃ!',
+  body: 'Hệ thống radar XM125 vừa ghi nhận sự cố bất thường.',
+});
 
 export const connectMQTT = () => {
   desiredConnection = true;

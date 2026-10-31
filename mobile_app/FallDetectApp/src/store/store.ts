@@ -3,6 +3,8 @@ import systemReducer, {
   addLog, clearLogs, deleteLogs, restoreLogs, upsertLogs, setHistoryError,
 } from './systemSlice';
 import { clearSavedLogs, readLogs, removeLogs, saveLog, mergeSavedLogs } from '../storage/logStorage';
+import settingsReducer, { applySettings, settingsStorageFailed } from './settingsSlice';
+import { AppSettings, readAppSettings, saveAppSettings } from '../storage/settingsStorage';
 
 const persistLogs: Middleware = api => next => action => {
   const clearingIds = clearLogs.match(action)
@@ -19,12 +21,31 @@ const persistLogs: Middleware = api => next => action => {
   return result;
 };
 export const createAppStore = () => configureStore({
-  reducer: { system: systemReducer },
+  reducer: { system: systemReducer, settings: settingsReducer },
   middleware: getDefaultMiddleware => getDefaultMiddleware().concat(persistLogs),
 });
 export const store = createAppStore();
 export type RootState = ReturnType<typeof store.getState>;
 export type AppDispatch = typeof store.dispatch;
+
+export async function initializeAppSettings(target = store) {
+  try {
+    target.dispatch(applySettings(await readAppSettings()));
+  } catch {
+    target.dispatch(settingsStorageFailed());
+  }
+}
+
+export async function updateAppSettings(patch: Partial<AppSettings>, target = store) {
+  try {
+    const settings = await saveAppSettings(patch);
+    target.dispatch(applySettings(settings));
+    return settings;
+  } catch (error) {
+    target.dispatch(settingsStorageFailed());
+    throw error;
+  }
+}
 
 const loading = new WeakMap<ReturnType<typeof createAppStore>, Promise<void>>();
 export function initializeHistory(target = store, refresh = false): Promise<void> {
