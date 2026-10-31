@@ -29,6 +29,7 @@ const initialState = {
   lastServerSync: null as number | null,
   lastServerSyncClock: 'device' as 'device' | 'server',
   serverClockSample: null as ServerClockSample | null,
+  skippedHistoryRows: 0,
   logs: [] as LogItem[],
   hiddenLogIds: [] as string[],
 };
@@ -104,6 +105,9 @@ const systemSlice = createSlice({
     setServerSync: (state, action: PayloadAction<'unconfigured' | 'syncing' | 'ready' | 'error' | 'auth-required'>) => {
       state.serverSync = action.payload;
     },
+    setSkippedHistoryRows: (state, action: PayloadAction<number>) => {
+      state.skippedHistoryRows = action.payload;
+    },
     completeHistorySync: (state, action: PayloadAction<ServerClockSample | null>) => {
       state.serverSync = 'ready';
       state.serverClockSample = action.payload;
@@ -127,6 +131,6 @@ const systemSlice = createSlice({
 export const {
   setSystemPower, setRadarConnection, setFallAlert, addLog, clearLogs,
   deleteLogs, setBrokerConnection, invalidateDeviceState, restoreLogs, upsertLogs, setHistoryError, setDeviceOnline, setServerSync,
-  setNetworkType, setRequestedNetwork, completeHistorySync,
+  setNetworkType, setRequestedNetwork, completeHistorySync, setSkippedHistoryRows,
 } = systemSlice.actions;
 export default systemSlice.reducer;

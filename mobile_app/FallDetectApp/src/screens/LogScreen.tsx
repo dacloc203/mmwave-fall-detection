@@ -72,11 +72,12 @@ export default function LogScreen() {
             <Text style={styles.headerTitle}>Nhật ký hoạt động</Text>
             <Text style={styles.headerSubtitle}>Lịch sử cảnh báo hệ thống</Text>
             <Text>{
+              lastServerSync !== null ? `Đã đồng bộ (giờ ${lastServerSyncClock === 'server' ? 'máy chủ' : 'thiết bị'}): ${formatLogTime(lastServerSync)}` :
               serverSync === 'unconfigured' ? 'Lịch sử đang lưu trên điện thoại' :
               serverSync === 'syncing' ? 'Đang đồng bộ lịch sử máy chủ…' :
               serverSync === 'auth-required' ? 'Chưa xác thực được với máy chủ lịch sử' :
               serverSync === 'error' ? 'Chưa đồng bộ được máy chủ; nhật ký trên máy vẫn được giữ' :
-              `Đã đồng bộ (giờ ${lastServerSyncClock === 'server' ? 'máy chủ' : 'thiết bị'}): ${formatLogTime(lastServerSync!)}`
+              'Chưa có lần đồng bộ thành công'
             }</Text>
             {serverSync !== 'unconfigured' && <TouchableOpacity
               accessibilityRole="button"

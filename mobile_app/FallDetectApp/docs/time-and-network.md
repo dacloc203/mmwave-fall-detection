@@ -125,3 +125,11 @@ Không có Pi thì MQTT Explorer đóng vai Pi để gửi phản hồi này.
 Retain giúp app mở lại nhận được trạng thái cuối. Bản retained gửi lại khi
 subscribe không phải một thao tác mới và không được ghi thêm thành sự kiện.
 Không bật Retain cho `radar/fall_alert`.
+
+Kiểm tra lại ô Topic khi chuyển giữa các bài thử: `wifi`/`sim` thuộc
+`system/network`; `radar/fall_alert` chỉ dùng raw `1` cho cảnh báo. Đã quan
+sát thấy DB cũ ghi `radar/fall_alert=wifi` thành FALL_DETECTED vì bridge chỉ
+kiểm tra tên topic. Helper bridge trong `examples/ec2_mqtt_history.py` đã
+kiểm tra cả payload và bỏ bản tin này; cần áp dụng lên EC2 để ngăn hàng sai
+mới. App xử lý riêng từng hàng snapshot nên hàng sai cũ không chặn lịch sử
+khác và không bị diễn giải thành một lần té ngã.

@@ -1,8 +1,8 @@
 import { historyApiConfig, HistoryApiConfig } from '../config/historyApi';
 import { store, initializeHistory, ingestLogs } from '../store/store';
-import { setServerSync, completeHistorySync } from '../store/systemSlice';
+import { setServerSync, completeHistorySync, setSkippedHistoryRows } from '../store/systemSlice';
 import { readHistoryCursor, writeHistoryCursor } from '../storage/logStorage';
-import { eventToLog, parseDeviceEvent, parseApiEvent } from './events';
+import { eventToLog, parseDeviceEvent, parseApiSnapshotRows } from './events';
 import { sampleServerClock, monotonicTime } from './clock';
 
 const inFlight = new WeakMap<typeof store, Promise<void>>();
@@ -34,9 +34,11 @@ async function synchronize(config: HistoryApiConfig, target: typeof store) {
       const { body, clock } = await requestHistory(`${baseUrl}/api/v1/logs?device_id=${encodeURIComponent(config.deviceId)}&limit=50`, token, base.origin);
       if (body.status !== 'success' || body.device_id !== config.deviceId ||
           !Array.isArray(body.data) || body.data.length > 50) throw new Error('Invalid snapshot response');
-      // Validate the complete response before writing, using the envelope's
-      // device_id because this API does not include device_id on every row.
-      const logs = body.data.map((row: unknown) => eventToLog(parseApiEvent(row, config.deviceId), 'server'));
+      // Envelope/device validation remains strict. Raw snapshot rows are
+      // independent: quarantine invalid rows and still ingest valid events.
+      const { logs, skippedRows } = parseApiSnapshotRows(body.data, config.deviceId);
+      target.dispatch(setSkippedHistoryRows(skippedRows));
+      if (body.data.length && !logs.length) throw new Error('No valid history rows');
       await ingestLogs(logs, target);
       target.dispatch(completeHistorySync(clock));
       return;

@@ -30,6 +30,33 @@ beforeEach(async () => {
 });
 afterAll(() => { globalThis.fetch = originalFetch; });
 
+test('an invalid MQTT test row does not block later valid falls or network history in the same snapshot', async () => {
+  // Actual EC2 failure: log_26 published wifi to radar/fall_alert; log_27/28
+  // correctly published 1. The bad row must not reject the complete snapshot.
+  const data = [
+    { id: 'log_28', topic: 'radar/fall_alert', payload: '1', event_type: 'FALL_DETECTED', timestamp: '2026-10-31T06:48:58Z' },
+    { id: 'log_27', topic: 'radar/fall_alert', payload: '1', event_type: 'FALL_DETECTED', timestamp: '2026-10-31T06:48:37Z' },
+    { id: 'log_26', topic: 'radar/fall_alert', payload: 'wifi', event_type: 'FALL_DETECTED', timestamp: '2026-10-31T06:48:32Z' },
+    { id: 'log_25', topic: 'system/network', payload: 'wifi', event_type: 'NETWORK_SWITCH', timestamp: '2026-10-31T06:48:11Z' },
+    { id: 'log_24', topic: 'system/network', payload: 'sim', event_type: 'NETWORK_SWITCH', timestamp: '2026-10-31T06:47:41Z' },
+  ];
+  fetchMock.mockResolvedValue(response(data));
+  const target = createAppStore();
+  await syncHistory(config, target);
+  expect(target.getState().system.serverSync).toBe('ready');
+  expect(visibleLogs(target.getState().system.logs, true).map(log => log.id)).toEqual([
+    'event:log_28', 'event:log_27', 'event:log_25', 'event:log_24',
+  ]);
+  expect(target.getState().system.logs.filter(log => log.type === 'danger')).toHaveLength(2);
+  expect(target.getState().system.skippedHistoryRows).toBe(1);
+  expect(target.getState().system.hasFallen).toBe(false); // Historical sync does not replay alarms.
+  await syncHistory(config, target);
+  const restarted = createAppStore();
+  await initializeHistory(restarted);
+  expect(restarted.getState().system.logs).toEqual(target.getState().system.logs);
+  expect(await readLogs()).toHaveLength(4);
+});
+
 test('actual EC2 payload determines power and a re-sync corrects an already cached row immediately', async () => {
   const target = createAppStore();
   target.dispatch(addLog({
@@ -68,17 +95,50 @@ test('offset timestamps describe the same instant; timezone-less dates are rejec
   expect(() => parseApiEvent(row('log_15', '1', '2026-10-28T23:36:23'), 'pi-01')).toThrow();
 });
 
-test.each([
-  [response([row()], 'other-device')],
-  [response([row(), { ...row('log_16'), device_id: 'other-device' }])],
-  [response([row(), { ...row('log_16'), payload: 'not-a-state' }])],
-  [response([row(), { ...row('log_16'), topic: 'app/control/power' }])],
-])('rejects wrong-device/malformed/command data before changing history', async reply => {
-  fetchMock.mockResolvedValue(reply);
+test('rejects an envelope for another device before changing history', async () => {
+  fetchMock.mockResolvedValue(response([row()], 'other-device'));
   const target = createAppStore();
   await syncHistory(config, target);
   expect(target.getState().system.serverSync).toBe('error');
   expect(await readLogs()).toEqual([]);
+});
+
+test.each([
+  { ...row('log_16'), device_id: 'other-device' },
+  { ...row('log_16'), payload: 'not-a-state' },
+  { ...row('log_16'), topic: 'app/control/power' },
+  { ...row('log_16'), timestamp: 'invalid' },
+  null,
+])('skips a foreign/malformed/command row while keeping unrelated valid history: %s', async invalid => {
+  fetchMock.mockResolvedValue(response([row(), invalid]));
+  const target = createAppStore();
+  await syncHistory(config, target);
+  expect(target.getState().system.serverSync).toBe('ready');
+  expect(target.getState().system.skippedHistoryRows).toBe(1);
+  expect(target.getState().system.logs.map(log => log.id)).toEqual(['event:log_15']);
+  expect((await readLogs()).map(log => log.id)).toEqual(['event:log_15']);
+});
+
+test('an all-invalid snapshot is not reported as success and keeps the last successful timestamp', async () => {
+  const target = createAppStore();
+  await syncHistory(config, target);
+  const successful = target.getState().system.lastServerSync;
+  fetchMock.mockResolvedValue(response([{ ...row('log_26'), topic: 'radar/fall_alert', payload: 'wifi' }]));
+  await syncHistory(config, target);
+  expect(target.getState().system.serverSync).toBe('error');
+  expect(target.getState().system.lastServerSync).toBe(successful);
+  expect(target.getState().system.logs.map(log => log.id)).toEqual(['event:log_15']);
+});
+
+test('a corrected snapshot row is retried later instead of being permanently skipped', async () => {
+  const target = createAppStore();
+  fetchMock.mockResolvedValueOnce(response([row(), { ...row('log_26'), topic: 'radar/fall_alert', payload: 'wifi' }]));
+  await syncHistory(config, target);
+  fetchMock.mockResolvedValueOnce(response([row(), { ...row('log_26'), topic: 'radar/fall_alert', payload: '1' }]));
+  await syncHistory(config, target);
+  expect(target.getState().system.skippedHistoryRows).toBe(0);
+  expect(target.getState().system.logs).toHaveLength(2);
+  expect(target.getState().system.logs.find(log => log.id === 'event:log_26')?.type).toBe('danger');
 });
 
 test('server view excludes uncorrelated phone logs without deleting them or merging real repeated power events', async () => {

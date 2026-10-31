@@ -22,6 +22,19 @@ App phân loại từ **topic và payload trạng thái**, nên ví dụ này hi
 timestamp trong Redux/lưu trữ, không tạo bản sao. Đồng bộ lịch sử không điều
 khiển trạng thái nguồn hiện tại hoặc phát lại cảnh báo ngã.
 
+Snapshot được kiểm tra đúng envelope/device trước, sau đó xử lý từng hàng
+độc lập. Hàng sai topic/payload, thiếu ID/giờ hoặc thuộc thiết bị khác bị bỏ
+qua, không ngăn các hàng hợp lệ khác nhập vào lịch sử. Số hàng bỏ qua nằm ở
+Redux `skippedHistoryRows` để chẩn đoán; không tạo cảnh báo ngã từ một payload
+không phải `1`. Nếu mọi hàng đều không hợp lệ thì lượt sync được báo lỗi,
+giữ dữ liệu và thời gian thành công trước đó. Snapshot rỗng hợp lệ vẫn thành
+công. Các hàng được sửa ở server có thể nhập lại trong lần poll sau: không
+có cursor bị đẩy qua hàng lỗi ở chế độ này.
+
+Ví dụ đã gặp: `radar/fall_alert` payload `wifi` ở log_26, theo sau bởi hai
+payload `1` hợp lệ ở log_27/log_28. App bỏ riêng log_26, vẫn hiện hai cảnh
+báo ngã và log Wi-Fi/SIM. Không cần xóa DB hoặc dữ liệu app để phục hồi.
+
 Trong chế độ snapshot, bảng lịch sử hiện bản ghi máy chủ cùng **yêu cầu chuyển
 mạng trên điện thoại**, có nhãn riêng để phân biệt yêu cầu với xác nhận thực
 tế. Hai loại này không bị gộp thành một sự kiện chỉ theo khoảng thời gian.
@@ -44,6 +57,9 @@ thị luôn tính lại từ timestamp theo múi giờ thiết bị, không dùn
 "Đã đồng bộ" dùng HTTP Date khi có, thay vì trộn giờ máy chủ với đồng hồ
 Android. App dùng mẫu so sánh đồng hồ cho giờ yêu cầu cục bộ; không sửa timestamp sự
 kiện API hay đồng hồ hệ điều hành. Xem [kiểm tra giờ và mạng](time-and-network.md).
+Thời gian thành công gần nhất vẫn hiển thị khi lượt thử mới đang chạy hoặc
+thất bại; chỉ cập nhật sau khi ghi lịch sử hợp lệ thành công. Nếu chưa từng
+sync thành công thì UI hiện trạng thái chờ/lỗi, không tạo một thời gian giả.
 
 API này chỉ trả 50 hàng mới nhất, chưa có phân trang. Có thể bỏ lỡ lịch sử
 cũ nếu hơn 50 sự kiện phát sinh giữa hai lượt sync. Xem

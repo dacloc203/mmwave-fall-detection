@@ -79,3 +79,19 @@ export function eventToLog(event: DeviceEvent, source?: LogItem['source']): LogI
       event.connected ? 'Radar đã kết nối' : 'Radar mất kết nối',
   };
 }
+
+export function parseApiSnapshotRows(rows: unknown[], deviceId: string): { logs: LogItem[]; skippedRows: number } {
+  const logs: LogItem[] = [];
+  let skippedRows = 0;
+  for (const row of rows) {
+    try {
+      logs.push(eventToLog(parseApiEvent(row, deviceId), 'server'));
+    } catch {
+      // The snapshot API returns raw broker traffic. One invalid test payload,
+      // foreign row or unsupported signal must not hide unrelated valid falls.
+      // No cursor is advanced: corrected rows can be imported on the next poll.
+      skippedRows++;
+    }
+  }
+  return { logs, skippedRows };
+}
