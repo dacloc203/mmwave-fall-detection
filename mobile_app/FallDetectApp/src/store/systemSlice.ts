@@ -1,9 +1,12 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
+import { compareLogs } from '../services/logOrder';
 
 export interface LogItem {
   id: string;
   time: string;
   createdAt?: number;
+  sequence?: number;
+  source?: 'server' | 'mqtt' | 'fcm';
   message: string;
   type: 'warning' | 'info' | 'danger';
 }
@@ -59,7 +62,7 @@ const systemSlice = createSlice({
       reducer: (state, action: PayloadAction<LogItem>) => {
         if (!state.hiddenLogIds.includes(action.payload.id) && !state.logs.some(log => log.id === action.payload.id)) {
           state.logs.push(action.payload);
-          state.logs.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+          state.logs.sort(compareLogs);
         }
       },
       prepare: (log: LogItem) => ({ payload: { ...log, createdAt: log.createdAt ?? Date.now() } }),
@@ -67,8 +70,15 @@ const systemSlice = createSlice({
     restoreLogs: (state, action: PayloadAction<LogItem[]>) => {
       const entries = new Map(action.payload.map(log => [log.id, log]));
       state.logs.forEach(log => entries.set(log.id, log));
-      state.logs = [...entries.values()].filter(log => !state.hiddenLogIds.includes(log.id)).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+      state.logs = [...entries.values()].filter(log => !state.hiddenLogIds.includes(log.id)).sort(compareLogs);
       state.historyLoaded = true;
+    },
+    upsertLogs: (state, action: PayloadAction<LogItem[]>) => {
+      // API data can correct an existing event's label/time. Disk hydration
+      // uses restoreLogs so it cannot overwrite newer live data.
+      const entries = new Map(state.logs.map(log => [log.id, log]));
+      action.payload.forEach(log => entries.set(log.id, log));
+      state.logs = [...entries.values()].filter(log => !state.hiddenLogIds.includes(log.id)).sort(compareLogs);
     },
     setServerSync: (state, action: PayloadAction<'unconfigured' | 'syncing' | 'ready' | 'error' | 'auth-required'>) => {
       state.serverSync = action.payload;
@@ -90,6 +100,6 @@ const systemSlice = createSlice({
 
 export const {
   setSystemPower, setRadarConnection, setFallAlert, addLog, clearLogs,
-  deleteLogs, setBrokerConnection, invalidateDeviceState, restoreLogs, setHistoryError, setDeviceOnline, setServerSync,
+  deleteLogs, setBrokerConnection, invalidateDeviceState, restoreLogs, upsertLogs, setHistoryError, setDeviceOnline, setServerSync,
 } = systemSlice.actions;
 export default systemSlice.reducer;

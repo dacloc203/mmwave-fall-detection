@@ -1,13 +1,65 @@
 # Hợp đồng API lịch sử EC2 cho app
 
-Trạng thái triển khai: client React Native đã có, **server chưa có trong repo**.
-API mặc định tắt; không có HTTP request thật tới EC2 từ cấu hình mặc định.
-Mosquitto không tự cung cấp REST API hoặc lịch sử DB.
+## API EC2 đang dùng (cập nhật 31/10/2026)
+
+API hiện đã chạy và app đang cấu hình `format: 'snapshot'` với endpoint
+`GET /api/v1/logs?device_id=pi-01&limit=50`. Response thực tế:
+
+```json
+{
+  "status": "success",
+  "device_id": "pi-01",
+  "total_records": 1,
+  "data": [{
+    "id": "log_15", "topic": "system/power", "payload": "1",
+    "event_type": "SYSTEM_OFF", "timestamp": "2026-10-28T16:36:23Z"
+  }]
+}
+```
+
+App phân loại từ **topic và payload trạng thái**, nên ví dụ này hiện đúng là
+đã bật dù bridge cũ phân loại sai. ID giữ nguyên để sync lại cập nhật nhãn và
+timestamp trong Redux/lưu trữ, không tạo bản sao. Đồng bộ lịch sử không điều
+khiển trạng thái nguồn hiện tại hoặc phát lại cảnh báo ngã.
+
+Trong chế độ snapshot, bảng lịch sử chỉ hiện bản ghi máy chủ. Log MQTT/FCM cũ
+không có ID chung vẫn nằm trên điện thoại nhưng không trộn vào bảng này.
+MQTT vẫn cập nhật trạng thái và phát cảnh báo; FCM vẫn hiện thông báo khi app
+đóng. Các bản nhận cảnh báo được lưu cục bộ làm dự phòng nhưng không hiển thị
+thêm thành sự kiện máy chủ. Nếu collector không ghi được sự kiện vào DB thì
+API không thể bổ sung sự kiện đó vào bảng lịch sử máy chủ. Khi tắt chế độ
+snapshot có thể xem lại log cục bộ. Không gộp hai sự kiện theo thời gian gần nhau.
+
+App sync khi mở/trở lại foreground, sau bản tin MQTT live khoảng 1,2 giây và
+15 giây/lần khi ở foreground (để bắt kịp bridge ghi DB trễ). Đây là các khoảng
+chờ triển khai, không phải cam kết giao nhận thời gian thực. Polling dừng khi
+app ra background; lịch sử đã tải vẫn được giữ nếu API lỗi.
+
+Các hàng sắp xếp timestamp giảm dần, ID số giảm dần khi cùng thời điểm. Hiển
+thị luôn tính lại từ timestamp theo giờ thiết bị, không dùng chuỗi giờ cũ đã
+lưu dưới timezone khác. API cần timestamp có Z hoặc offset rõ ràng.
+
+API này chỉ trả 50 hàng mới nhất, chưa có phân trang. Có thể bỏ lỡ lịch sử
+cũ nếu hơn 50 sự kiện phát sinh giữa hai lượt sync. Xem
+[sửa bridge và giới hạn API](ec2-power-history-fix.md) trước khi triển khai tiếp.
+
+Deployment hiện dùng HTTP và credential cố định có sẵn trong cấu hình từ
+commit tích hợp API. `allowInsecureHttp: true` chỉ duy trì tương thích server
+hiện tại; khi có HTTPS đổi baseUrl và bỏ cờ này. Callback getAccessToken vẫn
+là điểm tích hợp xác thực. Cần chuyển sang HTTPS và token theo session trước
+khi dùng rộng rãi; không đưa thêm AWS/Firebase Admin key vào app.
+
+## Giao thức cursor tùy chọn cho bước nâng cấp server
+
+Phần dưới mô tả client `format: 'cursor'` (cũng là giá trị mặc định nếu không
+khai báo format), **không phải endpoint EC2 hiện đang triển khai**. Giữ để
+nâng cấp sang lịch sử phân trang, sự kiện có ID chung giữa MQTT/FCM/API.
 
 ## Cấu hình app khi server sẵn sàng
 
-Sửa `src/config/historyApi.ts`:
+Khi chuyển server sang giao thức cursor, sửa `src/config/historyApi.ts`:
 
+- `format`: `cursor`.
 - `baseUrl`: HTTPS origin/path prefix thực tế, không có query, fragment hay user/password.
 - `deviceId`: ID thiết bị thực tế, ví dụ `pi-01` (chữ/số, gạch ngang/gạch dưới).
 - `getAccessToken`: lấy access token ngắn hạn từ tầng đăng nhập/session thực tế.

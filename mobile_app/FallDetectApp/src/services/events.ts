@@ -1,55 +1,80 @@
 import type { LogItem } from '../store/systemSlice';
+import { formatLogTime } from './logOrder';
 
-// 1. Cập nhật Interface khớp với JSON trả về từ FastAPI
-export interface ApiEvent {
-  id: string;
-  topic: string;
-  payload: string;
-  event_type: string;
-  timestamp: string;
+// MQTT/FCM events retain their contract independently of raw FastAPI rows.
+export interface DeviceEvent {
+  event_id: string;
+  device_id: string;
+  occurred_at: string;
+  type: 'power_changed' | 'radar_status' | 'fall' | 'network_switch';
+  power?: boolean;
+  connected?: boolean;
+  network?: string;
+  sequence?: number;
 }
 
-export function parseDeviceEvent(input: unknown, expectedDevice?: string): ApiEvent {
+export function parseEventTime(value: unknown): number {
+  // A timezone is mandatory. Never reinterpret a naive server date as UTC.
+  if (typeof value !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) ||
+      !Number.isFinite(Date.parse(value))) throw new Error('Invalid event time');
+  return Date.parse(value);
+}
+
+export function parseDeviceEvent(input: unknown, expectedDevice?: string): DeviceEvent {
   if (!input || typeof input !== 'object') throw new Error('Invalid event');
-  const event = input as ApiEvent;
-
-  // 2. Kiểm tra tính hợp lệ dựa trên cấu trúc trường dữ liệu mới
-  if (typeof event.id !== 'string' || !event.id ||
-      typeof event.timestamp !== 'string' || !event.timestamp.endsWith('Z') ||
-      !Number.isFinite(Date.parse(event.timestamp))) {
-    throw new Error('Invalid event identity/time');
-  }
-
-  return event;
+  const event = input as DeviceEvent;
+  if (typeof event.event_id !== 'string' || !event.event_id || event.event_id.length > 256 ||
+      typeof event.device_id !== 'string' || !event.device_id ||
+      (expectedDevice && event.device_id !== expectedDevice)) throw new Error('Invalid event identity/device');
+  parseEventTime(event.occurred_at);
+  if (event.type === 'power_changed' && typeof event.power === 'boolean') return event;
+  if (event.type === 'radar_status' && typeof event.connected === 'boolean') return event;
+  if (event.type === 'fall') return event;
+  if (event.type === 'network_switch' && typeof event.network === 'string') return event;
+  throw new Error('Invalid event type/value');
 }
 
-export function eventToLog(event: ApiEvent): LogItem {
-  const createdAt = Date.parse(event.timestamp);
-  
-  let type: 'danger' | 'warning' | 'info' = 'info';
-  let message = 'Sự kiện không xác định';
-
-  // 3. Phân loại sự kiện dựa trên event_type từ server
-  if (event.event_type === 'FALL_DETECTED') {
-    type = 'danger';
-    message = 'Phát hiện sự cố té ngã!';
-  } else if (event.event_type === 'SYSTEM_ON') {
-    type = 'info';
-    message = 'Hệ thống đã khởi động';
-  } else if (event.event_type === 'SYSTEM_OFF') {
-    type = 'warning';
-    message = 'Hệ thống đã tắt';
-  } else if (event.event_type === 'NETWORK_SWITCH') {
-    type = 'info';
-    message = `Chuyển đổi mạng: ${event.payload}`;
+export function parseApiEvent(input: unknown, deviceId: string): DeviceEvent {
+  if (!input || typeof input !== 'object') throw new Error('Invalid API event');
+  const row = input as Record<string, unknown>;
+  if (typeof row.id !== 'string' || !row.id || row.id.length > 256 ||
+      typeof row.topic !== 'string' || typeof row.payload !== 'string' ||
+      typeof row.event_type !== 'string' ||
+      (row.device_id !== undefined && row.device_id !== deviceId)) throw new Error('Invalid API event fields');
+  parseEventTime(row.timestamp);
+  const sequence = /^log_(\d+)$/.exec(row.id)?.[1];
+  const event = {
+    event_id: row.id, device_id: deviceId, occurred_at: row.timestamp as string,
+    sequence: sequence && Number.isSafeInteger(Number(sequence)) ? Number(sequence) : undefined,
+  };
+  const payload = row.payload.trim();
+  const powerPayload = payload.toUpperCase();
+  // The current bridge incorrectly labels power=1 as SYSTEM_OFF. The actual
+  // confirmed state topic/payload is authoritative, never a command topic.
+  if (row.topic === 'system/power' && ['1', '0', 'ON', 'OFF', 'TRUE', 'FALSE'].includes(powerPayload)) {
+    return { ...event, type: 'power_changed', power: ['1', 'ON', 'TRUE'].includes(powerPayload) };
   }
+  if (row.topic === 'radar/fall_alert' && payload === '1') return { ...event, type: 'fall' };
+  if (row.topic === 'system/radar_status' && ['connected', 'disconnected'].includes(payload)) {
+    return { ...event, type: 'radar_status', connected: payload === 'connected' };
+  }
+  if (row.topic === 'system/network' && row.event_type === 'NETWORK_SWITCH') {
+    return { ...event, type: 'network_switch', network: payload };
+  }
+  throw new Error('Unsupported API event topic/payload');
+}
 
+export function eventToLog(event: DeviceEvent, source?: LogItem['source']): LogItem {
+  const createdAt = parseEventTime(event.occurred_at);
   return {
-    // Ghép tiền tố để tạo ID duy nhất cho giao diện
-    id: `event:${event.id}`,
-    createdAt,
-    time: new Date(createdAt).toLocaleString('vi-VN'),
-    type,
-    message,
+    id: `event:${event.event_id}`,
+    createdAt, sequence: event.sequence, source,
+    time: formatLogTime(createdAt),
+    type: event.type === 'fall' ? 'danger' : event.type === 'power_changed' && !event.power ? 'warning' : 'info',
+    message: event.type === 'fall' ? 'Phát hiện sự cố té ngã!' :
+      event.type === 'power_changed' ? (event.power ? 'Hệ thống đã khởi động' : 'Hệ thống đã tắt') :
+      event.type === 'network_switch' ? `Chuyển đổi mạng: ${event.network}` :
+      event.connected ? 'Radar đã kết nối' : 'Radar mất kết nối',
   };
 }

@@ -1,5 +1,12 @@
 # Nhật ký bền vững và đồng bộ trạng thái
 
+**Cập nhật 31/10/2026:** khi `format: 'snapshot'` được cấu hình, bảng log lấy
+lịch sử máy chủ làm nguồn chung; MQTT/FCM vẫn điều khiển UI/thông báo. Bản nhận
+cảnh báo cục bộ được giữ làm dự phòng cùng log cũ, không trộn vào dòng thời
+gian máy chủ. Xem [API đang dùng](ec2-history-api.md) và
+[sửa bridge EC2](ec2-power-history-fix.md). Phần ghi sự kiện MQTT/FCM cục bộ
+bên dưới áp dụng khi tắt chế độ snapshot.
+
 ## Phần app đã triển khai
 
 - AsyncStorage lưu từng sự kiện dưới key `@radar/log/v1/<id>`, gồm ngày giờ,

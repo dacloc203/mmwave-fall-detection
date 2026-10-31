@@ -1,5 +1,14 @@
 /* eslint-env jest */
 
+// Unit tests must never call the configured production EC2 API.
+jest.mock('./src/config/historyApi', () => ({
+  historyApiConfig: { baseUrl: '', deviceId: '', getAccessToken: async () => null },
+  usesServerHistory: () => {
+    const config = require('./src/config/historyApi').historyApiConfig;
+    return config.format === 'snapshot' && !!config.baseUrl && !!config.deviceId;
+  },
+}));
+
 jest.mock('react-native-worklets', () => require('react-native-worklets/src/mock'));
 // Reanimated's native initializer installs JSI CSS handlers unavailable in Jest.
 jest.mock('react-native-reanimated/src/initializers', () => ({

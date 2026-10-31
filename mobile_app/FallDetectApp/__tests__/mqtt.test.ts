@@ -5,6 +5,9 @@ import { connectMQTT, disconnectMQTT } from '../src/services/mqttService';
 import { store } from '../src/store/store';
 import { clearLogs, setFallAlert } from '../src/store/systemSlice';
 import { flushLogWrites } from '../src/storage/logStorage';
+import { historyApiConfig } from '../src/config/historyApi';
+import * as historySync from '../src/services/historySync';
+import { visibleLogs } from '../src/services/logOrder';
 
 jest.mock('paho-mqtt', () => ({
   __esModule: true,
@@ -21,6 +24,9 @@ const receive = (topic: string, payloadString: string, retained = false) =>
   client.onMessageArrived({ destinationName: topic, payloadString, retained });
 
 beforeEach(async () => {
+  historyApiConfig.baseUrl = '';
+  historyApiConfig.deviceId = '';
+  historyApiConfig.format = 'cursor';
   disconnectMQTT();
   store.dispatch(clearLogs());
   store.dispatch(setFallAlert(false));
@@ -30,6 +36,32 @@ beforeEach(async () => {
   connectMQTT();
   client.onConnected();
   client.isConnected.mockReturnValue(true);
+});
+
+test('server history mode excludes local alert backups from its timeline; fall notifications still work', async () => {
+  historyApiConfig.baseUrl = 'https://history.example.test';
+  historyApiConfig.deviceId = 'pi-01';
+  historyApiConfig.format = 'snapshot';
+  const schedule = jest.spyOn(historySync, 'scheduleHistorySync').mockImplementation(() => {});
+  try {
+    receive('system/power', '0', true);
+    expect(schedule).not.toHaveBeenCalled();
+    receive('system/power', '1');
+    receive('radar/fall_alert', '1');
+    await recordBackgroundAlert({ messageId: 'same-fall-delivered-by-fcm' });
+    await flushLogWrites();
+    expect(store.getState().system.isSystemOn).toBe(true);
+    expect(store.getState().system.hasFallen).toBe(true);
+    expect(visibleLogs(store.getState().system.logs, true)).toHaveLength(0);
+    expect(store.getState().system.logs).toHaveLength(2); // Local MQTT/FCM backups, not duplicate server events.
+    expect(schedule).toHaveBeenCalledTimes(2);
+    expect(notifee.displayNotification).toHaveBeenCalled();
+  } finally {
+    schedule.mockRestore();
+    historyApiConfig.baseUrl = '';
+    historyApiConfig.deviceId = '';
+    historyApiConfig.format = 'cursor';
+  }
 });
 
 test('retained power/radar snapshots restore status without creating fake events', () => {

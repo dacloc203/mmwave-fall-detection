@@ -1,6 +1,7 @@
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import React, { useEffect } from 'react';
-import { syncHistory } from './src/services/historySync';
+import { syncHistory, cancelScheduledHistorySync } from './src/services/historySync';
+import { historyApiConfig } from './src/config/historyApi';
 import { AppState } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
@@ -41,20 +42,33 @@ export default function App() {
     setupApp();
     
     let mounted = true;
+    let active = AppState.currentState !== 'background' && AppState.currentState !== 'inactive';
+    let polling: ReturnType<typeof setInterval> | undefined;
+    const stopPolling = () => {
+      if (polling) clearInterval(polling);
+      polling = undefined;
+      cancelScheduledHistorySync();
+    };
     const synchronize = () => {
       void initializeHistory(store, true).then(() => {
-        if (mounted) {
+        if (mounted && active) {
           connectMQTT();
           void syncHistory();
+          if (!polling && historyApiConfig.baseUrl && historyApiConfig.deviceId) {
+            polling = setInterval(() => { void syncHistory(); }, 15000);
+          }
         }
       });
     };
     synchronize();
     const subscription = AppState.addEventListener('change', state => {
+      active = state === 'active';
       if (state === 'active') synchronize();
+      else stopPolling();
     });
     return () => {
       mounted = false;
+      stopPolling();
       subscription.remove();
       disconnectMQTT();
     };

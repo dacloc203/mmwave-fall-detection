@@ -3,6 +3,8 @@ import { store, ingestLogs } from '../store/store';
 import { setFallAlert, addLog, setSystemPower, setRadarConnection, setBrokerConnection, invalidateDeviceState, setDeviceOnline } from '../store/systemSlice';
 
 import { eventToLog, parseDeviceEvent } from './events';
+import { usesServerHistory } from '../config/historyApi';
+import { scheduleHistorySync, cancelScheduledHistorySync } from './historySync';
 import notifee, { AndroidImportance } from '@notifee/react-native';
 // THAY BẰNG IP PUBLIC MÁY CHỦ AWS CỦA BẠN (Ví dụ: '13.229.15.xx')
 const MQTT_BROKER = '15.134.228.181'; 
@@ -84,7 +86,12 @@ export const connectMQTT = () => {
       if (message.retained) return;
       try {
         const event = parseDeviceEvent(JSON.parse(payload));
-        return ingestLogs([eventToLog(event)]).catch(error => console.warn('Không thể lưu sự kiện MQTT:', error));
+        if (usesServerHistory()) {
+          scheduleHistorySync();
+        }
+        const log = eventToLog(event, 'mqtt');
+        if (usesServerHistory()) log.id = `receipt:mqtt:${event.event_id}`;
+        return ingestLogs([log]).catch(error => console.warn('Không thể lưu sự kiện MQTT:', error));
       } catch {
         console.warn('Bản tin system/events không đúng định dạng');
       }
@@ -105,7 +112,8 @@ export const connectMQTT = () => {
       const isOn = payload === '1';
       store.dispatch(setSystemPower(isOn));
 
-      if (!message.retained && previousPower !== null && previousPower !== isOn) store.dispatch(addLog({
+      if (!message.retained && usesServerHistory()) scheduleHistorySync();
+      if (!usesServerHistory() && !message.retained && previousPower !== null && previousPower !== isOn) store.dispatch(addLog({
         id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
         time: new Date().toLocaleString('vi-VN'),
         message: isOn ? 'Hệ thống đã khởi động' : 'Hệ thống đã tắt',
@@ -116,15 +124,18 @@ export const connectMQTT = () => {
       if (store.getState().system.deviceOnline === false) return;
       if (payload === 'connected' || payload === 'disconnected') {
         store.dispatch(setRadarConnection(payload === 'connected'));
+        if (!message.retained && usesServerHistory()) scheduleHistorySync();
       }
     }
     else if (topic === 'radar/fall_alert' && payload === '1' && !message.retained) {
       store.dispatch(setFallAlert(true));
+      if (usesServerHistory()) scheduleHistorySync();
       store.dispatch(addLog({
         id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
         time: new Date().toLocaleString('vi-VN'),
         message: 'Phát hiện sự cố té ngã!',
-        type: 'danger'
+        type: 'danger',
+        source: 'mqtt',
       }));
       
       // GỌI HÀM THÔNG BÁO TẠI ĐÂY (Nằm gọn bên trong khối điều kiện này)
@@ -148,6 +159,7 @@ export const connectMQTT = () => {
 };
 
 export const disconnectMQTT = () => {
+  cancelScheduledHistorySync();
   desiredConnection = false;
   if (connecting || client.isConnected()) {
     try { client.disconnect(); } catch { /* No active socket remains. */ }

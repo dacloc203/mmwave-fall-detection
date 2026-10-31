@@ -7,12 +7,16 @@ import { useSelector, useDispatch } from 'react-redux';
 import { RootState } from '../store/store';
 import { syncHistory } from '../services/historySync';
 import { deleteLogs } from '../store/systemSlice';
+import { usesServerHistory } from '../config/historyApi';
+import { formatLogTime, visibleLogs } from '../services/logOrder';
 
 export default function LogScreen() {
   const dispatch = useDispatch();
   
   // 1. Rút danh sách log thực tế từ Redux Store
-  const { logs, historyLoaded, historyError, serverSync, lastServerSync } = useSelector((state: RootState) => state.system);
+  const { logs: storedLogs, historyLoaded, historyError, serverSync, lastServerSync } = useSelector((state: RootState) => state.system);
+  const serverHistory = usesServerHistory();
+  const logs = visibleLogs(storedLogs, serverHistory);
   
   // 2. Quản lý danh sách các ID đang được chọn
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -67,6 +71,7 @@ export default function LogScreen() {
           <View style={styles.headerContainer}>
             <Text style={styles.headerTitle}>Nhật ký hoạt động</Text>
             <Text style={styles.headerSubtitle}>Lịch sử cảnh báo hệ thống</Text>
+            <Text>{serverHistory ? 'Lịch sử máy chủ · Mới nhất trước' : 'Mới nhất trước'} · Giờ trên thiết bị</Text>
             <Text>{
               serverSync === 'unconfigured' ? 'Lịch sử đang lưu trên điện thoại' :
               serverSync === 'syncing' ? 'Đang đồng bộ lịch sử máy chủ…' :
@@ -128,7 +133,7 @@ export default function LogScreen() {
                           {item.message}
                         </Text>
                         <Text style={styles.timeText}>
-                          {item.time}
+                          {item.createdAt !== undefined ? formatLogTime(item.createdAt) : item.time}
                         </Text>
                       </TouchableOpacity>
                     );

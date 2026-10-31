@@ -2,10 +2,9 @@ import { historyApiConfig, HistoryApiConfig } from '../config/historyApi';
 import { store, initializeHistory, ingestLogs } from '../store/store';
 import { setServerSync } from '../store/systemSlice';
 import { readHistoryCursor, writeHistoryCursor } from '../storage/logStorage';
-import { eventToLog, parseDeviceEvent } from './events';
+import { eventToLog, parseDeviceEvent, parseApiEvent } from './events';
 
 const inFlight = new WeakMap<typeof store, Promise<void>>();
-
 export function syncHistory(config: HistoryApiConfig = historyApiConfig, target = store): Promise<void> {
   const running = inFlight.get(target);
   if (running) return running;
@@ -13,7 +12,6 @@ export function syncHistory(config: HistoryApiConfig = historyApiConfig, target 
   inFlight.set(target, operation);
   return operation;
 }
-
 async function synchronize(config: HistoryApiConfig, target: typeof store) {
   if (!config.baseUrl && !config.deviceId) {
     target.dispatch(setServerSync('unconfigured'));
@@ -21,59 +19,93 @@ async function synchronize(config: HistoryApiConfig, target: typeof store) {
   }
   try {
     const base = new URL(config.baseUrl);
-    
-    // Tạm thời gỡ bỏ base.protocol !== 'https:' để tương thích với http://15.134.228.181:5000
-    if (base.username || base.password || base.search || base.hash ||
+    if ((base.protocol !== 'https:' && !(base.protocol === 'http:' && config.allowInsecureHttp)) || base.username || base.password || base.search || base.hash ||
         !/^[a-zA-Z0-9_-]{1,128}$/.test(config.deviceId)) throw new Error('Invalid history API configuration');
-    
     const token = await config.getAccessToken();
     if (!token) {
       target.dispatch(setServerSync('auth-required'));
       return;
     }
-    
     await initializeHistory(target);
     target.dispatch(setServerSync('syncing'));
     const baseUrl = config.baseUrl.replace(/\/+$/, '');
-    
-    // Đổi endpoint trỏ thẳng vào API FastAPI của hệ thống
-    const url = `${baseUrl}/api/v1/logs?device_id=${encodeURIComponent(config.deviceId)}&limit=50`;
-    
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
-    let body;
-    
-    try {
-      const response = await fetch(url, {
-        // Gửi token xác thực
-        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-        signal: controller.signal,
-      });
-      
-      if (response.status === 401 || response.status === 403) {
-        target.dispatch(setServerSync('auth-required'));
+    if (config.format === 'snapshot') {
+      const body = await requestHistory(`${baseUrl}/api/v1/logs?device_id=${encodeURIComponent(config.deviceId)}&limit=50`, token, base.origin);
+      if (body.status !== 'success' || body.device_id !== config.deviceId ||
+          !Array.isArray(body.data) || body.data.length > 50) throw new Error('Invalid snapshot response');
+      // Validate the complete response before writing, using the envelope's
+      // device_id because this API does not include device_id on every row.
+      const logs = body.data.map((row: unknown) => eventToLog(parseApiEvent(row, config.deviceId), 'server'));
+      await ingestLogs(logs, target);
+      target.dispatch(setServerSync('ready'));
+      return;
+    }
+    const scope = `${baseUrl}|${config.deviceId}`;
+    let cursor = await readHistoryCursor(scope);
+    // A bound also protects against a broken server returning endless pages.
+    for (let page = 0; page < 50; page++) {
+      const url = `${baseUrl}/v1/devices/${encodeURIComponent(config.deviceId)}/events?limit=100` +
+        (cursor ? `&cursor=${encodeURIComponent(cursor)}` : '');
+      const body = await requestHistory(url, token, base.origin);
+      if (!body || !Array.isArray(body.events) || body.events.length > 100 ||
+          typeof body.has_more !== 'boolean' || typeof body.next_cursor !== 'string' ||
+          !body.next_cursor || body.next_cursor.length > 2048 ||
+          (body.has_more && (!body.events.length || body.next_cursor === cursor)) ||
+          (body.events.length && body.next_cursor === cursor)) throw new Error('Invalid history page');
+      // Validate the entire page before writing. Historical events are logs only:
+      // they must never toggle present power or replay an old fall alarm.
+      const logs = body.events.map((event: unknown) => eventToLog(parseDeviceEvent(event, config.deviceId), 'server'));
+      await ingestLogs(logs, target);
+      // Advance only after all events in this page are durably saved.
+      await writeHistoryCursor(scope, body.next_cursor);
+      cursor = body.next_cursor;
+      if (!body.has_more) {
+        target.dispatch(setServerSync('ready'));
         return;
       }
-      if (!response.ok) throw new Error('History API failed');
-      
-      body = await response.json();
-    } finally {
-      clearTimeout(timeout);
     }
-
-    // Xác thực cấu trúc JSON trả về từ FastAPI (status: "success", data: [...])
-    if (!body || body.status !== 'success' || !Array.isArray(body.data)) {
-        throw new Error('Invalid history response format from FastAPI');
-    }
-
-    // Đưa toàn bộ mảng dữ liệu qua bộ lọc parseDeviceEvent hiện tại của App
-    const logs = body.data.map((event: unknown) => eventToLog(parseDeviceEvent(event, config.deviceId)));
-    await ingestLogs(logs, target);
-    
-    target.dispatch(setServerSync('ready'));
-    
+    throw new Error('History page limit reached; retry to continue');
   } catch (error) {
-    console.error('❌ CHI TIẾT LỖI ĐỒNG BỘ:', error); // Thêm dòng này để xem lỗi
+    if (error instanceof HistoryAuthError) {
+      target.dispatch(setServerSync('auth-required'));
+      return;
+    }
+    // Never log tokens/response bodies. MQTT/FCM remain independent of API errors.
     target.dispatch(setServerSync('error'));
   }
+}
+
+
+class HistoryAuthError extends Error {}
+async function requestHistory(url: string, token: string, origin: string) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (response.url && new URL(response.url).origin !== origin) throw new Error('Unexpected API origin');
+    if (response.status === 401 || response.status === 403) throw new HistoryAuthError();
+    if (!response.ok) throw new Error('History API failed');
+    return await response.json();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+// Wait briefly for the EC2 bridge to commit the MQTT message before fetching.
+// Foreground polling also catches a slower commit without duplicating events.
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+export function scheduleHistorySync() {
+  if (!historyApiConfig.baseUrl || !historyApiConfig.deviceId) return;
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    refreshTimer = undefined;
+    void syncHistory();
+  }, 1200);
+}
+export function cancelScheduledHistorySync() {
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = undefined;
 }

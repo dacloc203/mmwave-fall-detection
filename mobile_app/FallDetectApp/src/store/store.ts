@@ -1,6 +1,6 @@
 import { configureStore, Middleware } from '@reduxjs/toolkit';
 import systemReducer, {
-  addLog, clearLogs, deleteLogs, restoreLogs, setHistoryError,
+  addLog, clearLogs, deleteLogs, restoreLogs, upsertLogs, setHistoryError,
 } from './systemSlice';
 import { clearSavedLogs, readLogs, removeLogs, saveLog, mergeSavedLogs } from '../storage/logStorage';
 
@@ -45,5 +45,5 @@ export function initializeHistory(target = store, refresh = false): Promise<void
 export async function ingestLogs(logs: import('./systemSlice').LogItem[], target = store) {
   await initializeHistory(target);
   const accepted = await mergeSavedLogs(logs);
-  target.dispatch(restoreLogs(accepted));
+  target.dispatch(upsertLogs(accepted));
 }
