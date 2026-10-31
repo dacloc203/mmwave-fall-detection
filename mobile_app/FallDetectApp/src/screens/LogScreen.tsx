@@ -131,9 +131,10 @@ export default function LogScreen() {
                             style={[
                               styles.activityText,
                               isSelected && { color: colors.success },
-                              (!isSelected && isDanger) && { color: colors.danger }
+                              (!isSelected && isDanger) && { color: colors.danger },
+                              (!isSelected && item.kind === 'availability_changed' && item.type === 'warning') && { color: colors.warningText }
                             ]}
-                            numberOfLines={2}
+                            numberOfLines={item.kind === 'availability_changed' ? 4 : 2}
                           >
                             {item.message}
                           </Text>

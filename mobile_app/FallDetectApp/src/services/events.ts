@@ -7,10 +7,11 @@ export interface DeviceEvent {
   event_id: string;
   device_id: string;
   occurred_at: string;
-  type: 'power_changed' | 'radar_status' | 'fall' | 'network_switch';
+  type: 'power_changed' | 'radar_status' | 'fall' | 'network_switch' | 'availability_changed';
   power?: boolean;
   connected?: boolean;
   network?: string;
+  online?: boolean;
   sequence?: number;
 }
 
@@ -33,6 +34,7 @@ export function parseDeviceEvent(input: unknown, expectedDevice?: string): Devic
   if (event.type === 'radar_status' && typeof event.connected === 'boolean') return event;
   if (event.type === 'fall') return event;
   if (event.type === 'network_switch' && typeof event.network === 'string') return event;
+  if (event.type === 'availability_changed' && typeof event.online === 'boolean') return event;
   throw new Error('Invalid event type/value');
 }
 
@@ -51,6 +53,7 @@ export function parseApiEvent(input: unknown, deviceId: string): DeviceEvent {
   };
   const payload = row.payload.trim();
   const powerPayload = payload.toUpperCase();
+  const availability = payload.toLowerCase();
   // The current bridge incorrectly labels power=1 as SYSTEM_OFF. The actual
   // confirmed state topic/payload is authoritative, never a command topic.
   if (row.topic === 'system/power' && ['1', '0', 'ON', 'OFF', 'TRUE', 'FALSE'].includes(powerPayload)) {
@@ -63,6 +66,9 @@ export function parseApiEvent(input: unknown, deviceId: string): DeviceEvent {
   if (row.topic === 'system/network' && payload) {
     return { ...event, type: 'network_switch', network: payload };
   }
+  if (row.topic === 'system/availability' && ['online', 'offline'].includes(availability)) {
+    return { ...event, type: 'availability_changed', online: availability === 'online' };
+  }
   throw new Error('Unsupported API event topic/payload');
 }
 
@@ -72,12 +78,19 @@ export function eventToLog(event: DeviceEvent, source?: LogItem['source']): LogI
     id: `event:${event.event_id}`,
     createdAt, sequence: event.sequence, source,
     time: formatLogTime(createdAt),
-    type: event.type === 'fall' ? 'danger' : event.type === 'power_changed' && !event.power ? 'warning' : 'info',
+    kind: event.type === 'availability_changed' ? 'availability_changed' : undefined,
+    type: event.type === 'fall' ? 'danger' :
+      (event.type === 'power_changed' && !event.power) || (event.type === 'availability_changed' && !event.online) ? 'warning' : 'info',
     message: event.type === 'fall' ? 'Phát hiện sự cố té ngã!' :
       event.type === 'power_changed' ? (event.power ? 'Hệ thống đã khởi động' : 'Hệ thống đã tắt') :
       event.type === 'network_switch' ? `Thiết bị xác nhận mạng: ${networkLabel(event.network!)}` :
+      event.type === 'availability_changed' ? availabilityMessage(event.online!) :
       event.connected ? 'Radar đã kết nối' : 'Radar mất kết nối',
   };
+}
+
+export function availabilityMessage(online: boolean): string {
+  return online ? 'Thiết bị đã kết nối với máy chủ' : 'Thiết bị mất kết nối, chưa xác nhận được nguồn cấp';
 }
 
 export function parseApiSnapshotRows(rows: unknown[], deviceId: string): { logs: LogItem[]; skippedRows: number } {

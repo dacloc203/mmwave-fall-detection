@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ec2_mqtt_history import record_mqtt_message
+from ec2_mqtt_history import record_mqtt_message, subscribe_history_topics
 
 
 class HistoryBridgeTest(unittest.TestCase):
@@ -49,6 +49,45 @@ class HistoryBridgeTest(unittest.TestCase):
         self.assertTrue(record_mqtt_message(self.db, "radar/fall_alert", "1"))
         self.assertTrue(record_mqtt_message(self.db, "radar/fall_alert", "1"))
         self.assertEqual(len(self.rows()), 2)
+
+    def test_subscriptions_include_hardware_last_will_topic(self):
+        class Client:
+            def subscribe(self, topics):
+                self.topics = topics
+                return (0, 1)
+        client = Client()
+        self.assertEqual(subscribe_history_topics(client), (0, 1))
+        self.assertIn(("system/availability", 1), client.topics)
+        self.assertIn(("system/power", 1), client.topics)
+
+    def test_app_shutdown_and_later_power_loss_are_separate_events(self):
+        self.assertFalse(record_mqtt_message(self.db, "system/availability", "online", True))
+        self.assertFalse(record_mqtt_message(self.db, "system/power", "1", True))
+        self.assertTrue(record_mqtt_message(self.db, "system/power", "0"))
+        self.assertTrue(record_mqtt_message(self.db, "system/availability", "offline"))
+        self.assertFalse(record_mqtt_message(self.db, "system/availability", "offline"))
+        self.assertTrue(record_mqtt_message(self.db, "system/availability", "online"))
+        self.assertEqual([(row[0], row[1]) for row in self.rows()], [
+            ("0", "SYSTEM_OFF"), ("offline", "DEVICE_OFFLINE"), ("online", "DEVICE_ONLINE"),
+        ])
+
+    def test_retained_offline_is_a_baseline_not_a_new_outage(self):
+        self.assertFalse(record_mqtt_message(self.db, "system/availability", "offline", True))
+        self.assertFalse(record_mqtt_message(self.db, "system/availability", "offline"))
+        self.assertEqual(self.rows(), [])
+        self.assertTrue(record_mqtt_message(self.db, "system/availability", "ONLINE"))
+        self.assertEqual(self.rows()[0][1], "DEVICE_ONLINE")
+
+    def test_availability_dedup_survives_collector_restart(self):
+        self.assertTrue(record_mqtt_message(self.db, "system/availability", "offline"))
+        # Each helper call opens a fresh SQLite connection, as after restart.
+        self.assertFalse(record_mqtt_message(self.db, "system/availability", "offline"))
+        self.assertFalse(record_mqtt_message(self.db, "system/availability", "offline", True))
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_invalid_availability_does_not_invent_a_power_off(self):
+        self.assertFalse(record_mqtt_message(self.db, "system/availability", "no-power"))
+        self.assertEqual(self.rows(), [])
 
 
 if __name__ == "__main__":

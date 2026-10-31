@@ -22,6 +22,10 @@ App phân loại từ **topic và payload trạng thái**, nên ví dụ này hi
 timestamp trong Redux/lưu trữ, không tạo bản sao. Đồng bộ lịch sử không điều
 khiển trạng thái nguồn hiện tại hoặc phát lại cảnh báo ngã.
 
+`system/availability=offline/online` được nhập thành log kết nối riêng, giữ
+`system/power=0` là log tắt hệ thống hiện tại. Để có lịch sử khi điện thoại
+đang đóng cần cập nhật collector AWS, xem [nguồn và ngoại tuyến](power-and-availability.md).
+
 Snapshot được kiểm tra đúng envelope/device trước, sau đó xử lý từng hàng
 độc lập. Hàng sai topic/payload, thiếu ID/giờ hoặc thuộc thiết bị khác bị bỏ
 qua, không ngăn các hàng hợp lệ khác nhập vào lịch sử. Số hàng bỏ qua nằm ở
@@ -133,6 +137,9 @@ Các loại sự kiện:
 - `power_changed`: trường `power` bắt buộc boolean.
 - `radar_status`: trường `connected` bắt buộc boolean.
 - `fall`: không cần giá trị boolean.
+- `availability_changed`: trường `online` bắt buộc boolean; đây là trạng
+  thái liên lạc, không phải phép đo nguồn điện. FCM data dùng online="false"
+  hoặc online="true"; bản tin không đủ metadata không được coi là té ngã.
 - Mọi sự kiện có event_id duy nhất toàn hệ thống, device_id đúng thiết bị và
   occurred_at theo ISO UTC kết thúc bằng Z. Thời điểm do nguồn/server xác nhận,
   không tạo lại thời gian mỗi lần retry.

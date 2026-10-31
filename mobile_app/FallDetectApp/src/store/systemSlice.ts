@@ -9,7 +9,7 @@ export interface LogItem {
   createdAt?: number;
   sequence?: number;
   source?: 'server' | 'mqtt' | 'fcm' | 'app';
-  kind?: 'network_request';
+  kind?: 'network_request' | 'availability_changed';
   timeBasis?: 'device' | 'server-estimate';
   message: string;
   type: 'warning' | 'info' | 'danger';

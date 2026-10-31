@@ -18,12 +18,13 @@ export async function recordBackgroundAlert(message: RemoteAlert) {
       ...data,
       power: data.power === 'true' || data.power === '1' ? true : data.power === 'false' || data.power === '0' ? false : data.power,
       connected: data.connected === 'true' || data.connected === '1' ? true : data.connected === 'false' || data.connected === '0' ? false : data.connected,
+      online: data.online === 'true' || data.online === '1' ? true : data.online === 'false' || data.online === '0' ? false : data.online,
     });
     const log = eventToLog(event, 'fcm');
     await ingestLogs([{ ...log, id: serverHistory ? `receipt:fcm:${message.messageId ?? event.event_id}` : log.id }]);
     return;
   }
-  if (data?.type === 'power_changed' || data?.type === 'radar_status' || data?.type === 'network_switch') {
+  if (data?.type === 'power_changed' || data?.type === 'radar_status' || data?.type === 'network_switch' || data?.type === 'availability_changed') {
     throw new Error('State FCM event is missing required metadata');
   }
   const createdAt = message.sentTime ?? Date.now();
@@ -43,9 +44,9 @@ export async function recordBackgroundAlert(message: RemoteAlert) {
 export function backgroundNotificationText(message: RemoteAlert) {
   let title = '⚠️ PHÁT HIỆN TÉ NGÃ!';
   let body = 'Hệ thống radar XM125 vừa ghi nhận sự cố bất thường.';
-  if (message.data?.type === 'power_changed' || message.data?.type === 'radar_status' || message.data?.type === 'network_switch') {
+  if (message.data?.type === 'power_changed' || message.data?.type === 'radar_status' || message.data?.type === 'network_switch' || message.data?.type === 'availability_changed') {
     title = message.data.type === 'power_changed' ? 'Trạng thái hệ thống' :
-      message.data.type === 'network_switch' ? 'Trạng thái kết nối' : 'Trạng thái radar';
+      message.data.type === 'network_switch' || message.data.type === 'availability_changed' ? 'Trạng thái kết nối' : 'Trạng thái radar';
     body = 'Hệ thống vừa nhận được cập nhật trạng thái.';
     try {
       const data = message.data;
@@ -53,6 +54,7 @@ export function backgroundNotificationText(message: RemoteAlert) {
         ...data,
         power: data.power === 'true' || data.power === '1' ? true : data.power === 'false' || data.power === '0' ? false : data.power,
         connected: data.connected === 'true' || data.connected === '1' ? true : data.connected === 'false' || data.connected === '0' ? false : data.connected,
+        online: data.online === 'true' || data.online === '1' ? true : data.online === 'false' || data.online === '0' ? false : data.online,
       })).message;
     } catch { /* Invalid state payload must not produce a false fall alarm. */ }
   }

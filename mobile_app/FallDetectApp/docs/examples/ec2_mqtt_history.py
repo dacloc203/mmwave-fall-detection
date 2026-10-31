@@ -8,6 +8,19 @@ import sqlite3
 from datetime import datetime, timezone
 
 
+HISTORY_TOPICS = [
+    ("system/power", 1),
+    ("system/network", 1),
+    ("system/availability", 1),
+    ("radar/fall_alert", 1),
+]
+
+
+def subscribe_history_topics(client):
+    """Call from on_connect, including broker reconnects, to capture LWT."""
+    return client.subscribe(HISTORY_TOPICS)
+
+
 def classify(topic, payload):
     payload = payload.strip()
     if topic == "system/power":
@@ -20,13 +33,16 @@ def classify(topic, payload):
         return "FALL_DETECTED", payload
     elif topic == "system/network" and payload:
         return "NETWORK_SWITCH", payload
+    elif topic == "system/availability" and payload.lower() in ("online", "offline"):
+        normalized = payload.lower()
+        return ("DEVICE_ONLINE" if normalized == "online" else "DEVICE_OFFLINE"), normalized
     return None
 
 
 def record_mqtt_message(db_path, topic, payload, retained=False):
     """Return True only if a new live event was committed.
 
-    Retained power/network messages establish a baseline; they do not describe
+    Retained power/network/availability messages establish a baseline, not
     a new event. Keep that baseline in SQLite so reconnect/restart/repeated
     state publications cannot create fake on/off transitions.
     Raw fall=1 has no event ID: never collapse two fall alerts by time/value.
@@ -35,7 +51,7 @@ def record_mqtt_message(db_path, topic, payload, retained=False):
     if event is None:
         return False
     event_type, payload = event
-    state_topic = topic in ("system/power", "system/network")
+    state_topic = topic in ("system/power", "system/network", "system/availability")
     conn = sqlite3.connect(db_path, timeout=10)
     try:
         with conn:

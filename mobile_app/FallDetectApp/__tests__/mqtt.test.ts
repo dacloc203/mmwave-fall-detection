@@ -215,6 +215,67 @@ test('live network confirmations work without an API, repeated state and retaine
   expect(store.getState().system.logs).toEqual([expect.objectContaining({ message: 'Thiết bị xác nhận mạng: SIM 4G' })]);
 });
 
+test('device LWT is not a confirmed shutdown and retained replay does not create a new outage', async () => {
+  receive('system/availability', 'online', true);
+  receive('system/power', '1', true);
+  receive('system/radar_status', 'connected', true);
+  receive('system/availability', 'offline');
+  receive('system/availability', 'offline');
+  receive('system/availability', 'offline', true);
+  await flushLogWrites();
+  expect(store.getState().system.deviceOnline).toBe(false);
+  expect(store.getState().system.isSystemOn).toBeNull();
+  expect(store.getState().system.radarConnected).toBeNull();
+  expect(store.getState().system.logs).toEqual([expect.objectContaining({
+    message: 'Thiết bị mất kết nối, chưa xác nhận được nguồn cấp', type: 'warning', kind: 'availability_changed',
+  })]);
+  expect(notifee.displayNotification).not.toHaveBeenCalled();
+});
+
+test('app shutdown keeps the device online; later power loss produces a separate outage log', async () => {
+  receive('system/availability', 'online', true);
+  receive('system/power', '1', true);
+  receive('system/power', '0');
+  expect(store.getState().system.deviceOnline).toBe(true);
+  expect(store.getState().system.isSystemOn).toBe(false);
+  receive('system/availability', 'offline');
+  receive('system/availability', 'online');
+  await flushLogWrites();
+  expect(store.getState().system.logs.map(log => log.message)).toEqual(expect.arrayContaining([
+    'Hệ thống đã tắt', 'Thiết bị mất kết nối, chưa xác nhận được nguồn cấp', 'Thiết bị đã kết nối với máy chủ',
+  ]));
+  expect(store.getState().system.logs).toHaveLength(3);
+});
+
+test('an offline phone connection is not evidence that the hardware lost power', async () => {
+  receive('system/availability', 'online', true);
+  receive('system/power', '1', true);
+  client.onConnectionLost({ errorCode: 1, errorMessage: 'Phone disconnected' });
+  await flushLogWrites();
+  expect(store.getState().system.logs).toEqual([]);
+});
+
+test('live availability changes request server history without duplicating its retained snapshots', async () => {
+  historyApiConfig.baseUrl = 'https://history.example.test';
+  historyApiConfig.deviceId = 'pi-01';
+  historyApiConfig.format = 'snapshot';
+  const schedule = jest.spyOn(historySync, 'scheduleHistorySync').mockImplementation(() => {});
+  try {
+    receive('system/availability', 'online', true);
+    receive('system/availability', 'offline', true);
+    expect(schedule).not.toHaveBeenCalled();
+    receive('system/availability', 'offline');
+    receive('system/availability', 'online');
+    expect(schedule).toHaveBeenCalledTimes(2);
+    expect(store.getState().system.logs).toEqual([]);
+  } finally {
+    schedule.mockRestore();
+    historyApiConfig.baseUrl = '';
+    historyApiConfig.deviceId = '';
+    historyApiConfig.format = 'cursor';
+  }
+});
+
 test('structured MQTT and FCM events share a durable ID, including power changes', async () => {
   const data = {
     event_id: 'mqtt-shared-power', device_id: 'pi-01', type: 'power_changed',

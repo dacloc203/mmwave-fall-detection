@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { syncHistory } from '../src/services/historySync';
 import { createAppStore, initializeHistory } from '../src/store/store';
-import { addLog, deleteLogs } from '../src/store/systemSlice';
+import { addLog, deleteLogs, setDeviceOnline, setRadarConnection, setSystemPower } from '../src/store/systemSlice';
 import { flushLogWrites, readLogs } from '../src/storage/logStorage';
 import { eventToLog, parseApiEvent, parseDeviceEvent } from '../src/services/events';
 import { formatLogTime, visibleLogs } from '../src/services/logOrder';
@@ -222,4 +222,40 @@ test('last sync uses the API clock even when the phone clock is slow; event time
   } finally {
     deviceClock.mockRestore();
   }
+});
+
+test('confirmed shutdown and loss of connectivity are distinct logs, including after app restart', async () => {
+  fetchMock.mockResolvedValue(response([
+    { ...row('log_40', '0', '2026-10-31T07:00:00Z') },
+    { ...row('log_41', 'offline', '2026-10-31T07:05:00Z'), topic: 'system/availability', event_type: 'DEVICE_OFFLINE' },
+    { ...row('log_42', 'online', '2026-10-31T07:10:00Z'), topic: 'system/availability', event_type: 'DEVICE_ONLINE' },
+  ]));
+  const target = createAppStore();
+  target.dispatch(setDeviceOnline(true));
+  target.dispatch(setSystemPower(true));
+  target.dispatch(setRadarConnection(true));
+  await syncHistory(config, target);
+  expect(target.getState().system.logs.map(log => log.message)).toEqual([
+    'Thiết bị đã kết nối với máy chủ',
+    'Thiết bị mất kết nối, chưa xác nhận được nguồn cấp',
+    'Hệ thống đã tắt',
+  ]);
+  expect(target.getState().system.logs[1]).toMatchObject({ kind: 'availability_changed', type: 'warning', createdAt: Date.parse('2026-10-31T07:05:00Z') });
+  expect(target.getState().system.deviceOnline).toBe(true);
+  expect(target.getState().system.isSystemOn).toBe(true);
+  expect(target.getState().system.radarConnected).toBe(true);
+  expect(target.getState().system.hasFallen).toBe(false);
+  const restarted = createAppStore();
+  await initializeHistory(restarted);
+  expect(visibleLogs(restarted.getState().system.logs, true)).toEqual(target.getState().system.logs);
+  await syncHistory(config, restarted);
+  expect(restarted.getState().system.logs).toHaveLength(3);
+});
+
+test('unknown availability never becomes a power-off or a fall event', async () => {
+  fetchMock.mockResolvedValue(response([row(), { ...row('log_41', 'no-power'), topic: 'system/availability' }]));
+  const target = createAppStore();
+  await syncHistory(config, target);
+  expect(target.getState().system.logs).toHaveLength(1);
+  expect(target.getState().system.skippedHistoryRows).toBe(1);
 });

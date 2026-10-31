@@ -82,3 +82,15 @@ test('a typed power update does not display the fall alarm fallback', async () =
     title: 'Trạng thái hệ thống', body: 'Hệ thống đã khởi động',
   }));
 });
+
+test('a typed offline update is a connection notice instead of a false fall alarm', async () => {
+  const handler = setBackgroundMessageHandler.mock.calls[0][1];
+  await handler({ data: {
+    event_id: 'device-offline-notification', device_id: 'pi-01', type: 'availability_changed',
+    online: 'false', occurred_at: '2026-10-31T07:05:00Z',
+  } });
+  expect(notifee.displayNotification).toHaveBeenLastCalledWith(expect.objectContaining({
+    title: 'Trạng thái kết nối', body: 'Thiết bị mất kết nối, chưa xác nhận được nguồn cấp',
+  }));
+  expect((await readLogs()).find(log => log.id === 'event:device-offline-notification')?.type).toBe('warning');
+});

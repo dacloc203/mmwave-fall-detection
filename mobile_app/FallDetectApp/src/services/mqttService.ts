@@ -2,7 +2,7 @@ import Paho from 'paho-mqtt';
 import { store, ingestLogs } from '../store/store';
 import { setFallAlert, addLog, setSystemPower, setRadarConnection, setBrokerConnection, invalidateDeviceState, setDeviceOnline, setNetworkType, setRequestedNetwork } from '../store/systemSlice';
 
-import { eventToLog, parseDeviceEvent } from './events';
+import { availabilityMessage, eventToLog, parseDeviceEvent } from './events';
 import { usesServerHistory } from '../config/historyApi';
 import { scheduleHistorySync, cancelScheduledHistorySync } from './historySync';
 import { NetworkType, parseNetwork, networkLabel } from './network';
@@ -80,8 +80,21 @@ export const connectMQTT = () => {
     }
     else if (topic === 'system/availability') {
       if (payload !== 'online' && payload !== 'offline') return;
-      const wasOffline = store.getState().system.deviceOnline === false;
-      store.dispatch(setDeviceOnline(payload === 'online'));
+      const previousOnline = store.getState().system.deviceOnline;
+      const wasOffline = previousOnline === false;
+      const online = payload === 'online';
+      store.dispatch(setDeviceOnline(online));
+      if (!message.retained) {
+        if (usesServerHistory()) scheduleHistorySync();
+        else if (previousOnline !== online && (!online || wasOffline)) {
+          const createdAt = Date.now();
+          store.dispatch(addLog({
+            id: `mqtt:availability:${createdAt}:${Math.random()}`, createdAt,
+            source: 'mqtt', kind: 'availability_changed', time: formatLogTime(createdAt),
+            message: availabilityMessage(online), type: online ? 'info' : 'warning',
+          }));
+        }
+      }
       if (wasOffline && payload === 'online') {
         client.subscribe('system/power', { qos: 1 });
         client.subscribe('system/radar_status', { qos: 1 });

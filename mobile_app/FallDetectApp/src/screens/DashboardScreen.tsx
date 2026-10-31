@@ -92,7 +92,7 @@ export default function DashboardScreen() {
           {/* Panel Nguồn: Hiển thị trạng thái thực và cho phép bấm để bật/tắt */}
           <StatusPanel 
             title="Nguồn Hệ thống" 
-            subtitle="Raspberry Pi 4"
+            subtitle={deviceOnline === false ? 'Chưa xác nhận được nguồn cấp' : 'Raspberry Pi 4'}
             statusText={deviceOnline === false ? "THIẾT BỊ NGOẠI TUYẾN" : isSystemOn === null ? (brokerConnected ? "ĐANG ĐỒNG BỘ" : "CHƯA XÁC NHẬN") : isSystemOn ? "ĐANG HOẠT ĐỘNG" : "ĐÃ TẮT"}
             statusColor={isSystemOn === null ? colors.warning : isSystemOn ? colors.success : colors.danger}
             iconName="power-outline"
