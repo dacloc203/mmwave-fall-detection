@@ -1,19 +1,20 @@
 import Paho from 'paho-mqtt';
 import notifee from '@notifee/react-native';
 import { recordBackgroundAlert } from '../src/services/backgroundAlerts';
-import { connectMQTT, disconnectMQTT } from '../src/services/mqttService';
+import { connectMQTT, disconnectMQTT, requestNetworkChange } from '../src/services/mqttService';
 import { store } from '../src/store/store';
-import { clearLogs, setFallAlert } from '../src/store/systemSlice';
+import { clearLogs, setFallAlert, completeHistorySync } from '../src/store/systemSlice';
 import { flushLogWrites } from '../src/storage/logStorage';
 import { historyApiConfig } from '../src/config/historyApi';
 import * as historySync from '../src/services/historySync';
 import { visibleLogs } from '../src/services/logOrder';
+import * as clock from '../src/services/clock';
 
 jest.mock('paho-mqtt', () => ({
   __esModule: true,
   default: {
     Client: jest.fn(() => ({
-      connect: jest.fn(), disconnect: jest.fn(), subscribe: jest.fn(),
+      connect: jest.fn(), disconnect: jest.fn(), subscribe: jest.fn(), send: jest.fn(),
       isConnected: jest.fn(() => false),
     })),
     Message: jest.fn(),
@@ -132,6 +133,75 @@ test('unmount while connecting does not leave a live connection later', () => {
   client.onConnected();
   expect(client.disconnect).toHaveBeenCalledTimes(1);
   expect(store.getState().system.brokerConnected).toBe(false);
+});
+
+test('network requests remain visible while actual network state waits for MQTT confirmation', async () => {
+  historyApiConfig.baseUrl = 'https://history.example.test';
+  historyApiConfig.deviceId = 'pi-01';
+  historyApiConfig.format = 'snapshot';
+  const schedule = jest.spyOn(historySync, 'scheduleHistorySync').mockImplementation(() => {});
+  try {
+    receive('system/network', 'wifi', true);
+    expect(store.getState().system.networkType).toBe('wifi');
+    expect(store.getState().system.logs).toEqual([]);
+    expect(requestNetworkChange('sim')).toBe(true);
+    expect(store.getState().system.networkType).toBe('wifi');
+    expect(store.getState().system.requestedNetwork).toBe('sim');
+    expect(client.send).toHaveBeenCalledWith(expect.objectContaining({ destinationName: 'app/control/network' }));
+    const visible = visibleLogs(store.getState().system.logs, true);
+    expect(visible).toEqual([expect.objectContaining({
+      kind: 'network_request', source: 'app', message: 'Yêu cầu chuyển mạng: SIM 4G',
+    })]);
+    receive('system/network', 'sim');
+    expect(store.getState().system.networkType).toBe('sim');
+    expect(store.getState().system.requestedNetwork).toBeNull();
+    expect(schedule).toHaveBeenCalledTimes(1);
+    await flushLogWrites();
+    disconnectMQTT();
+    expect(store.getState().system.networkType).toBeNull();
+  } finally {
+    schedule.mockRestore();
+    historyApiConfig.baseUrl = '';
+    historyApiConfig.deviceId = '';
+    historyApiConfig.format = 'cursor';
+  }
+});
+
+test('failed MQTT sends do not create a network success/request record', () => {
+  client.isConnected.mockReturnValue(false);
+  expect(requestNetworkChange('sim')).toBe(false);
+  expect(store.getState().system.logs).toEqual([]);
+  expect(store.getState().system.requestedNetwork).toBeNull();
+});
+
+test('a local request uses the recently measured server clock without changing confirmed events', () => {
+  const serverTime = Date.parse('2026-10-31T05:38:01Z');
+  const deviceTime = serverTime - 51000;
+  const now = jest.spyOn(Date, 'now').mockReturnValue(deviceTime);
+  const elapsed = jest.spyOn(clock, 'monotonicTime').mockReturnValue(1000);
+  try {
+    store.dispatch(completeHistorySync({ serverTime, deviceTime, offsetMs: 51000, uncertaintyMs: 1000, monotonicAt: 1000 }));
+    // The user fixes Android time before the next request. Do not re-apply
+    // the previous +51s offset to the newly corrected wall clock.
+    now.mockReturnValue(serverTime);
+    expect(requestNetworkChange('sim')).toBe(true);
+    expect(store.getState().system.logs).toEqual([expect.objectContaining({
+      createdAt: serverTime, kind: 'network_request', timeBasis: 'server-estimate',
+    })]);
+  } finally {
+    now.mockRestore();
+    elapsed.mockRestore();
+    store.dispatch(completeHistorySync(null));
+  }
+});
+
+test('live network confirmations work without an API, repeated state and retained snapshots are not new events', async () => {
+  receive('system/network', 'wifi', true);
+  receive('system/network', 'SIM');
+  receive('system/network', 'sim');
+  receive('system/network', 'wifi', true);
+  await flushLogWrites();
+  expect(store.getState().system.logs).toEqual([expect.objectContaining({ message: 'Thiết bị xác nhận mạng: SIM 4G' })]);
 });
 
 test('structured MQTT and FCM events share a durable ID, including power changes', async () => {

@@ -9,14 +9,16 @@ import { syncHistory } from '../services/historySync';
 import { deleteLogs } from '../store/systemSlice';
 import { usesServerHistory } from '../config/historyApi';
 import { formatLogTime, visibleLogs } from '../services/logOrder';
+import { clockWarning } from '../services/clock';
 
 export default function LogScreen() {
   const dispatch = useDispatch();
   
   // 1. Rút danh sách log thực tế từ Redux Store
-  const { logs: storedLogs, historyLoaded, historyError, serverSync, lastServerSync } = useSelector((state: RootState) => state.system);
+  const { logs: storedLogs, historyLoaded, historyError, serverSync, lastServerSync, lastServerSyncClock, serverClockSample } = useSelector((state: RootState) => state.system);
   const serverHistory = usesServerHistory();
   const logs = visibleLogs(storedLogs, serverHistory);
+  const timeWarning = clockWarning(serverClockSample?.offsetMs ?? null, serverClockSample?.uncertaintyMs ?? null);
   
   // 2. Quản lý danh sách các ID đang được chọn
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -71,14 +73,15 @@ export default function LogScreen() {
           <View style={styles.headerContainer}>
             <Text style={styles.headerTitle}>Nhật ký hoạt động</Text>
             <Text style={styles.headerSubtitle}>Lịch sử cảnh báo hệ thống</Text>
-            <Text>{serverHistory ? 'Lịch sử máy chủ · Mới nhất trước' : 'Mới nhất trước'} · Giờ trên thiết bị</Text>
+            <Text>{serverHistory ? 'Lịch sử máy chủ và yêu cầu trên điện thoại' : 'Lịch sử trên điện thoại'} · Mới nhất trước</Text>
             <Text>{
               serverSync === 'unconfigured' ? 'Lịch sử đang lưu trên điện thoại' :
               serverSync === 'syncing' ? 'Đang đồng bộ lịch sử máy chủ…' :
               serverSync === 'auth-required' ? 'Chưa xác thực được với máy chủ lịch sử' :
               serverSync === 'error' ? 'Chưa đồng bộ được máy chủ; nhật ký trên máy vẫn được giữ' :
-              `Đã đồng bộ: ${new Date(lastServerSync!).toLocaleString('vi-VN')}`
+              `Đã đồng bộ (giờ ${lastServerSyncClock === 'server' ? 'máy chủ' : 'thiết bị'}): ${formatLogTime(lastServerSync!)}`
             }</Text>
+            {timeWarning && <Text accessibilityRole="alert">{timeWarning}</Text>}
             {serverSync !== 'unconfigured' && <TouchableOpacity
               accessibilityRole="button"
               disabled={serverSync === 'syncing'}
@@ -122,16 +125,21 @@ export default function LogScreen() {
                           color={isSelected ? "#007AFF" : "#A0A0A0"} 
                           style={styles.checkboxIcon}
                         />
-                        <Text 
-                          style={[
-                            styles.activityText, 
-                            isSelected && { color: '#007AFF' },
-                            (!isSelected && isDanger) && { color: '#E74C3C' }
-                          ]} 
-                          numberOfLines={2}
-                        >
-                          {item.message}
-                        </Text>
+                        <View style={styles.activityColumn}>
+                          <Text
+                            style={[
+                              styles.activityText,
+                              isSelected && { color: '#007AFF' },
+                              (!isSelected && isDanger) && { color: '#E74C3C' }
+                            ]}
+                            numberOfLines={2}
+                          >
+                            {item.message}
+                          </Text>
+                          {item.kind === 'network_request' && <Text style={styles.requestText}>
+                            Yêu cầu trên điện thoại · {item.timeBasis === 'server-estimate' ? 'giờ tham chiếu máy chủ' : 'giờ thiết bị'}
+                          </Text>}
+                        </View>
                         <Text style={styles.timeText}>
                           {item.createdAt !== undefined ? formatLogTime(item.createdAt) : item.time}
                         </Text>
@@ -285,12 +293,19 @@ const styles = StyleSheet.create({
   checkboxIcon: {
     marginRight: 12,         
   },
-  activityText: {
+  activityColumn: {
     flex: 1,
+    paddingRight: 15,
+  },
+  requestText: {
+    fontSize: 11,
+    color: '#666666',
+    marginTop: 4,
+  },
+  activityText: {
     fontSize: 15,
     fontWeight: '600',
     color: '#000000',
-    paddingRight: 15,
   },
   timeText: {
     fontSize: 13,

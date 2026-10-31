@@ -1,12 +1,16 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { compareLogs } from '../services/logOrder';
+import type { ServerClockSample } from '../services/clock';
+import type { NetworkType } from '../services/network';
 
 export interface LogItem {
   id: string;
   time: string;
   createdAt?: number;
   sequence?: number;
-  source?: 'server' | 'mqtt' | 'fcm';
+  source?: 'server' | 'mqtt' | 'fcm' | 'app';
+  kind?: 'network_request';
+  timeBasis?: 'device' | 'server-estimate';
   message: string;
   type: 'warning' | 'info' | 'danger';
 }
@@ -15,12 +19,16 @@ const initialState = {
   isSystemOn: null as boolean | null,
   radarConnected: null as boolean | null,
   deviceOnline: null as boolean | null,
+  networkType: null as NetworkType | null,
+  requestedNetwork: null as NetworkType | null,
   hasFallen: false,
   brokerConnected: false,
   historyLoaded: false,
   historyError: false,
   serverSync: 'unconfigured' as 'unconfigured' | 'syncing' | 'ready' | 'error' | 'auth-required',
   lastServerSync: null as number | null,
+  lastServerSyncClock: 'device' as 'device' | 'server',
+  serverClockSample: null as ServerClockSample | null,
   logs: [] as LogItem[],
   hiddenLogIds: [] as string[],
 };
@@ -35,18 +43,24 @@ const systemSlice = createSlice({
         state.deviceOnline = null;
         state.isSystemOn = null;
         state.radarConnected = null;
+        state.networkType = null;
+        state.requestedNetwork = null;
       }
     },
     invalidateDeviceState: state => {
       state.deviceOnline = null;
       state.isSystemOn = null;
       state.radarConnected = null;
+      state.networkType = null;
+      state.requestedNetwork = null;
     },
     setDeviceOnline: (state, action: PayloadAction<boolean>) => {
       state.deviceOnline = action.payload;
       if (!action.payload) {
         state.isSystemOn = null;
         state.radarConnected = null;
+        state.networkType = null;
+        state.requestedNetwork = null;
       }
     },
     setSystemPower: (state, action: PayloadAction<boolean>) => {
@@ -54,6 +68,13 @@ const systemSlice = createSlice({
     },
     setRadarConnection: (state, action: PayloadAction<boolean>) => {
       state.radarConnected = action.payload;
+    },
+    setNetworkType: (state, action: PayloadAction<NetworkType>) => {
+      state.networkType = action.payload;
+      if (state.requestedNetwork === action.payload) state.requestedNetwork = null;
+    },
+    setRequestedNetwork: (state, action: PayloadAction<NetworkType>) => {
+      state.requestedNetwork = action.payload;
     },
     setFallAlert: (state, action: PayloadAction<boolean>) => {
       state.hasFallen = action.payload;
@@ -82,7 +103,12 @@ const systemSlice = createSlice({
     },
     setServerSync: (state, action: PayloadAction<'unconfigured' | 'syncing' | 'ready' | 'error' | 'auth-required'>) => {
       state.serverSync = action.payload;
-      if (action.payload === 'ready') state.lastServerSync = Date.now();
+    },
+    completeHistorySync: (state, action: PayloadAction<ServerClockSample | null>) => {
+      state.serverSync = 'ready';
+      state.serverClockSample = action.payload;
+      state.lastServerSync = action.payload?.serverTime ?? Date.now();
+      state.lastServerSyncClock = action.payload ? 'server' : 'device';
     },
     setHistoryError: (state, action: PayloadAction<boolean>) => {
       state.historyError = action.payload;
@@ -101,5 +127,6 @@ const systemSlice = createSlice({
 export const {
   setSystemPower, setRadarConnection, setFallAlert, addLog, clearLogs,
   deleteLogs, setBrokerConnection, invalidateDeviceState, restoreLogs, upsertLogs, setHistoryError, setDeviceOnline, setServerSync,
+  setNetworkType, setRequestedNetwork, completeHistorySync,
 } = systemSlice.actions;
 export default systemSlice.reducer;

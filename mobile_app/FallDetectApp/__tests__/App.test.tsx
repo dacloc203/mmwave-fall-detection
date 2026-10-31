@@ -20,6 +20,7 @@ jest.mock('../src/services/mqttService', () => ({
   connectMQTT: jest.fn(),
   disconnectMQTT: jest.fn(),
   publishMessage: jest.fn(),
+  requestNetworkChange: jest.fn(() => true),
 }));
 
 test.each([false, true])('renders the dashboard and starts MQTT when FCM subscription fails=%s', async fails => {

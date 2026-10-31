@@ -1,8 +1,9 @@
 import { historyApiConfig, HistoryApiConfig } from '../config/historyApi';
 import { store, initializeHistory, ingestLogs } from '../store/store';
-import { setServerSync } from '../store/systemSlice';
+import { setServerSync, completeHistorySync } from '../store/systemSlice';
 import { readHistoryCursor, writeHistoryCursor } from '../storage/logStorage';
 import { eventToLog, parseDeviceEvent, parseApiEvent } from './events';
+import { sampleServerClock, monotonicTime } from './clock';
 
 const inFlight = new WeakMap<typeof store, Promise<void>>();
 export function syncHistory(config: HistoryApiConfig = historyApiConfig, target = store): Promise<void> {
@@ -30,14 +31,14 @@ async function synchronize(config: HistoryApiConfig, target: typeof store) {
     target.dispatch(setServerSync('syncing'));
     const baseUrl = config.baseUrl.replace(/\/+$/, '');
     if (config.format === 'snapshot') {
-      const body = await requestHistory(`${baseUrl}/api/v1/logs?device_id=${encodeURIComponent(config.deviceId)}&limit=50`, token, base.origin);
+      const { body, clock } = await requestHistory(`${baseUrl}/api/v1/logs?device_id=${encodeURIComponent(config.deviceId)}&limit=50`, token, base.origin);
       if (body.status !== 'success' || body.device_id !== config.deviceId ||
           !Array.isArray(body.data) || body.data.length > 50) throw new Error('Invalid snapshot response');
       // Validate the complete response before writing, using the envelope's
       // device_id because this API does not include device_id on every row.
       const logs = body.data.map((row: unknown) => eventToLog(parseApiEvent(row, config.deviceId), 'server'));
       await ingestLogs(logs, target);
-      target.dispatch(setServerSync('ready'));
+      target.dispatch(completeHistorySync(clock));
       return;
     }
     const scope = `${baseUrl}|${config.deviceId}`;
@@ -46,7 +47,7 @@ async function synchronize(config: HistoryApiConfig, target: typeof store) {
     for (let page = 0; page < 50; page++) {
       const url = `${baseUrl}/v1/devices/${encodeURIComponent(config.deviceId)}/events?limit=100` +
         (cursor ? `&cursor=${encodeURIComponent(cursor)}` : '');
-      const body = await requestHistory(url, token, base.origin);
+      const { body, clock } = await requestHistory(url, token, base.origin);
       if (!body || !Array.isArray(body.events) || body.events.length > 100 ||
           typeof body.has_more !== 'boolean' || typeof body.next_cursor !== 'string' ||
           !body.next_cursor || body.next_cursor.length > 2048 ||
@@ -60,7 +61,7 @@ async function synchronize(config: HistoryApiConfig, target: typeof store) {
       await writeHistoryCursor(scope, body.next_cursor);
       cursor = body.next_cursor;
       if (!body.has_more) {
-        target.dispatch(setServerSync('ready'));
+        target.dispatch(completeHistorySync(clock));
         return;
       }
     }
@@ -81,14 +82,20 @@ async function requestHistory(url: string, token: string, origin: string) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
+    const startedAt = Date.now();
+    const startedElapsed = monotonicTime();
     const response = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Cache-Control': 'no-cache' },
       signal: controller.signal,
     });
+    const receivedAt = Date.now();
+    const receivedElapsed = monotonicTime();
+    const elapsed = receivedElapsed !== null && startedElapsed !== null ? receivedElapsed - startedElapsed : null;
+    const clock = sampleServerClock(response.headers?.get?.('Date'), startedAt, receivedAt, elapsed, receivedElapsed ?? undefined);
     if (response.url && new URL(response.url).origin !== origin) throw new Error('Unexpected API origin');
     if (response.status === 401 || response.status === 403) throw new HistoryAuthError();
     if (!response.ok) throw new Error('History API failed');
-    return await response.json();
+    return { body: await response.json(), clock };
   } finally {
     clearTimeout(timeout);
   }

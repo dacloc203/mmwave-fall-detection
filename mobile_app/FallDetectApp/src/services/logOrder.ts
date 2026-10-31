@@ -11,8 +11,22 @@ export function compareLogs(a: LogItem, b: LogItem): number {
 }
 
 export function visibleLogs(logs: LogItem[], serverHistory: boolean): LogItem[] {
+  const entries = logs.map(log => {
+    // Before network requests had an explicit kind, the Dashboard optimistically
+    // logged success. Recover those exact legacy entries as requests, not proof
+    // of a hardware switch. Their original timestamps remain untouched.
+    if (!log.source && ['Đã chuyển sang mạng WiFi', 'Mất kết nối WiFi, chuyển sang SIM 4G'].includes(log.message)) {
+      return {
+        ...log, source: 'app' as const, kind: 'network_request' as const, timeBasis: 'device' as const,
+        message: `Yêu cầu chuyển mạng: ${log.message === 'Đã chuyển sang mạng WiFi' ? 'Wi-Fi' : 'SIM 4G'} (nhật ký cũ)`,
+      };
+    }
+    return log;
+  });
   // Keep old uncorrelated phone logs on disk, but do not mix them into the
-  // server timeline. Older API builds used event:log_N without a source tag.
-  return (serverHistory ? logs.filter(log => log.source === 'server' || (!log.source && /^event:log_\d+$/.test(log.id))) : [...logs])
+  // server timeline. Network command requests are intentionally visible and
+  // labeled separately; they cannot be confused with confirmed server events.
+  return (serverHistory ? entries.filter(log => log.source === 'server' || log.kind === 'network_request' ||
+    (!log.source && /^event:log_\d+$/.test(log.id))) : entries)
     .sort(compareLogs);
 }

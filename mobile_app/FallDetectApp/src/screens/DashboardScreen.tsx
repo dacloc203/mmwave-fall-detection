@@ -5,8 +5,9 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSelector, useDispatch } from 'react-redux';
 import { RootState } from '../store/store';
-import { setFallAlert, addLog } from '../store/systemSlice';
-import { publishMessage } from '../services/mqttService';
+import { setFallAlert } from '../store/systemSlice';
+import { publishMessage, requestNetworkChange } from '../services/mqttService';
+import type { NetworkType } from '../services/network';
 
 import StatusPanel from '../components/StatusPanel';
 import GlassCard from '../components/GlassCard';
@@ -17,11 +18,11 @@ export default function DashboardScreen() {
   const dispatch = useDispatch();
   
   // Lấy trạng thái thực tế từ Redux Store (cập nhật tự động qua MQTT)
-  const { isSystemOn, radarConnected, hasFallen, brokerConnected, deviceOnline} = useSelector((state: RootState) => state.system);
+  const { isSystemOn, radarConnected, hasFallen, brokerConnected, deviceOnline, networkType, requestedNetwork } = useSelector((state: RootState) => state.system);
 
   // Giữ lại state cục bộ cho UI (Modal và tuỳ chọn mạng)
-  const [networkType, setNetworkType] = useState<'WIFI' | 'SIM'>('WIFI');
   const [isNetworkModalVisible, setNetworkModalVisible] = useState<boolean>(false);
+  const [networkError, setNetworkError] = useState<string | null>(null);
 
   // Gửi lệnh bật/tắt nguồn xuống Raspberry Pi
   const handleTogglePower = () => {
@@ -31,17 +32,13 @@ export default function DashboardScreen() {
   };
 
   // Gửi lệnh yêu cầu phần cứng đổi mạng
-  const handleNetworkChange = (type: 'WIFI' | 'SIM') => {
-    setNetworkType(type);
+  const handleNetworkChange = (type: NetworkType) => {
+    if (!requestNetworkChange(type)) {
+      setNetworkError('Chưa gửi được yêu cầu. Hãy kiểm tra kết nối thiết bị.');
+      return;
+    }
+    setNetworkError(null);
     setNetworkModalVisible(false);
-    publishMessage('app/control/network', type === 'WIFI' ? 'wifi' : 'sim');
-
-    dispatch(addLog({
-      id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
-      time: new Date().toLocaleTimeString('vi-VN'),
-      message: type === 'WIFI' ? 'Đã chuyển sang mạng WiFi' : 'Mất kết nối WiFi, chuyển sang SIM 4G',
-      type: type === 'WIFI' ? 'info' : 'warning'
-    }));
   };
 
   // Tắt cảnh báo té ngã trên App và gửi lệnh tắt còi báo động xuống Pi (nếu có)
@@ -126,18 +123,18 @@ export default function DashboardScreen() {
 
           <StatusPanel 
             title="Kết nối Mạng" 
-            subtitle={networkType === 'WIFI' ? "WiFi" : "A7680C"}
-            statusText={networkType === 'WIFI' ? "WIFI" : "SIM 4G"} 
-            statusColor={networkType === 'WIFI' ? colors.success : colors.warning}
-            iconName={networkType === 'WIFI' ? "wifi-outline" : "cellular-outline"}
-            iconLabel={networkType === 'WIFI' ? "WiFi" : "4G"}
+            subtitle={requestedNetwork ? 'Đang chờ thiết bị xác nhận' : networkType === 'sim' ? 'A7680C' : 'Wi-Fi / SIM'}
+            statusText={requestedNetwork ? 'ĐANG YÊU CẦU' : networkType === null ? 'CHƯA XÁC NHẬN' : networkType === 'wifi' ? 'WIFI' : 'SIM 4G'}
+            statusColor={networkType === 'wifi' && !requestedNetwork ? colors.success : colors.warning}
+            iconName={networkType === 'sim' ? 'cellular-outline' : 'wifi-outline'}
+            iconLabel={networkType === 'sim' ? '4G' : 'WiFi'}
             onPress={() => setNetworkModalVisible(true)}
           />
           
-          {networkType === 'SIM' && (
+          {networkType === 'sim' && (
             <GlassCard style={styles.alertCard}>
               <Text style={styles.alertText}>
-                ⚠️ Cảnh báo: Đã mất kết nối WiFi. Hệ thống đang sử dụng module SIM A7680C để truyền dữ liệu.
+                Hệ thống đang sử dụng module SIM A7680C để truyền dữ liệu.
               </Text>
             </GlassCard>
           )}
@@ -159,23 +156,24 @@ export default function DashboardScreen() {
             <TouchableWithoutFeedback>
               <View style={styles.modalContent}>
                 <Text style={styles.modalTitle}>Chọn mạng kết nối</Text>
+                {networkError && <Text>{networkError}</Text>}
                 
                 <TouchableOpacity 
-                  style={[styles.networkOption, networkType === 'WIFI' && styles.networkOptionActive]}
-                  onPress={() => handleNetworkChange('WIFI')}
+                  style={[styles.networkOption, networkType === 'wifi' && styles.networkOptionActive]}
+                  onPress={() => handleNetworkChange('wifi')}
                 >
-                  <Icon name="wifi" size={24} color={networkType === 'WIFI' ? colors.success : '#7F8C8D'} />
-                  <Text style={[styles.networkOptionText, networkType === 'WIFI' && {color: colors.success, fontWeight: 'bold'}]}>
+                  <Icon name="wifi" size={24} color={networkType === 'wifi' ? colors.success : '#7F8C8D'} />
+                  <Text style={[styles.networkOptionText, networkType === 'wifi' && {color: colors.success, fontWeight: 'bold'}]}>
                     Mạng WiFi (Mặc định)
                   </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity 
-                  style={[styles.networkOption, networkType === 'SIM' && styles.networkOptionActive]}
-                  onPress={() => handleNetworkChange('SIM')}
+                  style={[styles.networkOption, networkType === 'sim' && styles.networkOptionActive]}
+                  onPress={() => handleNetworkChange('sim')}
                 >
-                  <Icon name="cellular" size={24} color={networkType === 'SIM' ? colors.warning : '#7F8C8D'} />
-                  <Text style={[styles.networkOptionText, networkType === 'SIM' && {color: colors.warning, fontWeight: 'bold'}]}>
+                  <Icon name="cellular" size={24} color={networkType === 'sim' ? colors.warning : '#7F8C8D'} />
+                  <Text style={[styles.networkOptionText, networkType === 'sim' && {color: colors.warning, fontWeight: 'bold'}]}>
                     Mạng 4G (SIM A7680C)
                   </Text>
                 </TouchableOpacity>

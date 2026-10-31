@@ -7,6 +7,10 @@ gian máy chủ. Xem [API đang dùng](ec2-history-api.md) và
 [sửa bridge EC2](ec2-power-history-fix.md). Phần ghi sự kiện MQTT/FCM cục bộ
 bên dưới áp dụng khi tắt chế độ snapshot.
 
+Yêu cầu chuyển mạng cục bộ hiện vẫn hiển thị với nhãn riêng; chúng không phải
+xác nhận chuyển mạng thành công. Trạng thái mạng hiện tại chỉ cập nhật qua
+`system/network`. Chi tiết [giờ và xác nhận mạng](time-and-network.md).
+
 ## Phần app đã triển khai
 
 - AsyncStorage lưu từng sự kiện dưới key `@radar/log/v1/<id>`, gồm ngày giờ,

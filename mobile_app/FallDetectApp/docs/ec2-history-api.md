@@ -22,7 +22,10 @@ App phân loại từ **topic và payload trạng thái**, nên ví dụ này hi
 timestamp trong Redux/lưu trữ, không tạo bản sao. Đồng bộ lịch sử không điều
 khiển trạng thái nguồn hiện tại hoặc phát lại cảnh báo ngã.
 
-Trong chế độ snapshot, bảng lịch sử chỉ hiện bản ghi máy chủ. Log MQTT/FCM cũ
+Trong chế độ snapshot, bảng lịch sử hiện bản ghi máy chủ cùng **yêu cầu chuyển
+mạng trên điện thoại**, có nhãn riêng để phân biệt yêu cầu với xác nhận thực
+tế. Hai loại này không bị gộp thành một sự kiện chỉ theo khoảng thời gian.
+Log MQTT/FCM cũ
 không có ID chung vẫn nằm trên điện thoại nhưng không trộn vào bảng này.
 MQTT vẫn cập nhật trạng thái và phát cảnh báo; FCM vẫn hiện thông báo khi app
 đóng. Các bản nhận cảnh báo được lưu cục bộ làm dự phòng nhưng không hiển thị
@@ -36,8 +39,11 @@ chờ triển khai, không phải cam kết giao nhận thời gian thực. Poll
 app ra background; lịch sử đã tải vẫn được giữ nếu API lỗi.
 
 Các hàng sắp xếp timestamp giảm dần, ID số giảm dần khi cùng thời điểm. Hiển
-thị luôn tính lại từ timestamp theo giờ thiết bị, không dùng chuỗi giờ cũ đã
-lưu dưới timezone khác. API cần timestamp có Z hoặc offset rõ ràng.
+thị luôn tính lại từ timestamp theo múi giờ thiết bị, không dùng chuỗi giờ cũ
+đã lưu dưới timezone khác. API cần timestamp có Z hoặc offset rõ ràng.
+"Đã đồng bộ" dùng HTTP Date khi có, thay vì trộn giờ máy chủ với đồng hồ
+Android. App so sánh hai đồng hồ và báo lệch đáng kể; không sửa timestamp sự
+kiện API hay đồng hồ hệ điều hành. Xem [kiểm tra giờ và mạng](time-and-network.md).
 
 API này chỉ trả 50 hàng mới nhất, chưa có phân trang. Có thể bỏ lỡ lịch sử
 cũ nếu hơn 50 sự kiện phát sinh giữa hai lượt sync. Xem

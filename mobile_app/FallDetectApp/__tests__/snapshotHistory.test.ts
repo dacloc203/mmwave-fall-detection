@@ -120,3 +120,46 @@ test('the MQTT/FCM structured contract remains supported independently of the AP
   }, 'pi-01');
   expect(eventToLog(power).message).toBe('Hệ thống đã tắt');
 });
+
+test('network confirmations from the server are imported even if the bridge label is wrong', async () => {
+  fetchMock.mockResolvedValue(response([{
+    ...row('log_20'), topic: 'system/network', payload: 'sim', event_type: 'UNKNOWN',
+  }]));
+  const target = createAppStore();
+  await syncHistory(config, target);
+  expect(visibleLogs(target.getState().system.logs, true)).toEqual([expect.objectContaining({
+    id: 'event:log_20', source: 'server', message: 'Thiết bị xác nhận mạng: SIM 4G',
+  })]);
+  expect(target.getState().system.networkType).toBeNull(); // History is not current hardware state.
+});
+
+test('old optimistic phone network logs are recovered as requests without rewriting their timestamps', () => {
+  const old = {
+    id: 'old-network', createdAt: 1234, time: 'old local time',
+    message: 'Mất kết nối WiFi, chuyển sang SIM 4G', type: 'warning' as const,
+  };
+  expect(visibleLogs([old], true)).toEqual([expect.objectContaining({
+    id: old.id, createdAt: 1234, kind: 'network_request', timeBasis: 'device',
+    message: 'Yêu cầu chuyển mạng: SIM 4G (nhật ký cũ)',
+  })]);
+  expect(old.message).toBe('Mất kết nối WiFi, chuyển sang SIM 4G');
+});
+
+test('last sync uses the API clock even when the phone clock is slow; event time is never shifted', async () => {
+  const serverTime = Date.parse('2026-10-31T05:38:01Z');
+  const deviceClock = jest.spyOn(Date, 'now').mockReturnValue(serverTime - 51000);
+  fetchMock.mockResolvedValue({
+    ...response([row('log_19', '0', '2026-10-31T05:38:00Z')]),
+    headers: { get: (name: string) => name === 'Date' ? 'Sat, 31 Oct 2026 05:38:01 GMT' : null },
+  });
+  try {
+    const target = createAppStore();
+    await syncHistory(config, target);
+    expect(target.getState().system.lastServerSync).toBe(serverTime);
+    expect(target.getState().system.lastServerSyncClock).toBe('server');
+    expect(target.getState().system.serverClockSample?.offsetMs).toBeCloseTo(51000, -2);
+    expect(target.getState().system.logs[0].createdAt).toBe(serverTime - 1000);
+  } finally {
+    deviceClock.mockRestore();
+  }
+});

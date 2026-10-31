@@ -1,10 +1,13 @@
 import Paho from 'paho-mqtt';
 import { store, ingestLogs } from '../store/store';
-import { setFallAlert, addLog, setSystemPower, setRadarConnection, setBrokerConnection, invalidateDeviceState, setDeviceOnline } from '../store/systemSlice';
+import { setFallAlert, addLog, setSystemPower, setRadarConnection, setBrokerConnection, invalidateDeviceState, setDeviceOnline, setNetworkType, setRequestedNetwork } from '../store/systemSlice';
 
 import { eventToLog, parseDeviceEvent } from './events';
 import { usesServerHistory } from '../config/historyApi';
 import { scheduleHistorySync, cancelScheduledHistorySync } from './historySync';
+import { NetworkType, parseNetwork, networkLabel } from './network';
+import { formatLogTime } from './logOrder';
+import { monotonicTime } from './clock';
 import notifee, { AndroidImportance } from '@notifee/react-native';
 // THAY BẰNG IP PUBLIC MÁY CHỦ AWS CỦA BẠN (Ví dụ: '13.229.15.xx')
 const MQTT_BROKER = '15.134.228.181'; 
@@ -103,6 +106,7 @@ export const connectMQTT = () => {
       if (wasOffline && payload === 'online') {
         client.subscribe('system/power', { qos: 1 });
         client.subscribe('system/radar_status', { qos: 1 });
+        client.subscribe('system/network', { qos: 1 });
       }
     }
     else if (topic === 'system/power') {
@@ -120,6 +124,24 @@ export const connectMQTT = () => {
         type: isOn ? 'info' : 'warning'
       }));
     } 
+    else if (topic === 'system/network') {
+      if (store.getState().system.deviceOnline === false) return;
+      const network = parseNetwork(payload);
+      if (!network) return;
+      const previous = store.getState().system.networkType;
+      store.dispatch(setNetworkType(network));
+      if (!message.retained) {
+        if (usesServerHistory()) scheduleHistorySync();
+        else if (previous !== network) {
+          const createdAt = Date.now();
+          store.dispatch(addLog({
+            id: `mqtt:network:${createdAt}:${Math.random()}`, createdAt,
+            source: 'mqtt', time: formatLogTime(createdAt),
+            message: `Thiết bị xác nhận mạng: ${networkLabel(network)}`, type: 'info',
+          }));
+        }
+      }
+    }
     else if (topic === 'system/radar_status') {
       if (store.getState().system.deviceOnline === false) return;
       if (payload === 'connected' || payload === 'disconnected') {
@@ -170,9 +192,40 @@ export const disconnectMQTT = () => {
 
 // Hàm hỗ trợ gửi lệnh điều khiển từ App xuống Mạch
 export const publishMessage = (topic: string, message: string) => {
-  if (client.isConnected()) {
+  if (!client.isConnected()) return false;
+  try {
     const mqttMessage = new Paho.Message(message);
     mqttMessage.destinationName = topic;
     client.send(mqttMessage);
+    return true;
+  } catch (error) {
+    console.warn('Không thể gửi yêu cầu MQTT:', error);
+    return false;
   }
 };
+
+export function requestNetworkChange(network: NetworkType): boolean {
+  const state = store.getState().system;
+  if (!state.brokerConnected || state.deviceOnline === false) return false;
+  if (!publishMessage('app/control/network', network)) return false;
+  store.dispatch(setRequestedNetwork(network));
+  const deviceTime = Date.now();
+  const sample = state.serverClockSample;
+  // Only use a recent, reliable clock comparison for the local request time.
+  // Actual API event timestamps are never shifted to hide a clock error.
+  const elapsedNow = monotonicTime();
+  const elapsed = elapsedNow !== null && sample?.monotonicAt !== undefined ? elapsedNow - sample.monotonicAt : null;
+  const serverReference = sample?.offsetMs !== null && sample?.offsetMs !== undefined &&
+    elapsed !== null && elapsed >= 0 && elapsed < 300000
+    ? sample.deviceTime + sample.offsetMs + elapsed : null;
+  // Extrapolate with the monotonic clock so enabling automatic Android time
+  // between sync and button press does not apply the old clock offset twice.
+  const createdAt = serverReference ?? deviceTime;
+  store.dispatch(addLog({
+    id: `request:network:${deviceTime}:${Math.random()}`, createdAt,
+    source: 'app', kind: 'network_request', timeBasis: serverReference === null ? 'device' : 'server-estimate',
+    time: formatLogTime(createdAt), type: 'info',
+    message: `Yêu cầu chuyển mạng: ${networkLabel(network)}`,
+  }));
+  return true;
+}

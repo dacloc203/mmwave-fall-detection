@@ -1,5 +1,6 @@
 import type { LogItem } from '../store/systemSlice';
 import { formatLogTime } from './logOrder';
+import { networkLabel } from './network';
 
 // MQTT/FCM events retain their contract independently of raw FastAPI rows.
 export interface DeviceEvent {
@@ -59,7 +60,7 @@ export function parseApiEvent(input: unknown, deviceId: string): DeviceEvent {
   if (row.topic === 'system/radar_status' && ['connected', 'disconnected'].includes(payload)) {
     return { ...event, type: 'radar_status', connected: payload === 'connected' };
   }
-  if (row.topic === 'system/network' && row.event_type === 'NETWORK_SWITCH') {
+  if (row.topic === 'system/network' && payload) {
     return { ...event, type: 'network_switch', network: payload };
   }
   throw new Error('Unsupported API event topic/payload');
@@ -74,7 +75,7 @@ export function eventToLog(event: DeviceEvent, source?: LogItem['source']): LogI
     type: event.type === 'fall' ? 'danger' : event.type === 'power_changed' && !event.power ? 'warning' : 'info',
     message: event.type === 'fall' ? 'Phát hiện sự cố té ngã!' :
       event.type === 'power_changed' ? (event.power ? 'Hệ thống đã khởi động' : 'Hệ thống đã tắt') :
-      event.type === 'network_switch' ? `Chuyển đổi mạng: ${event.network}` :
+      event.type === 'network_switch' ? `Thiết bị xác nhận mạng: ${networkLabel(event.network!)}` :
       event.connected ? 'Radar đã kết nối' : 'Radar mất kết nối',
   };
 }
