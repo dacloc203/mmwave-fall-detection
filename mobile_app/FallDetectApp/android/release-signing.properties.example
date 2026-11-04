@@ -1,0 +1,8 @@
+# Copy to release-signing.properties (ignored by Git), then edit locally.
+# Use forward slashes in Windows paths. Do not put quotes around values.
+storeFile=C:/Users/YOUR_WINDOWS_USER/.android/keystores/falldetect-release.p12
+storeType=PKCS12
+storePassword=REPLACE_WITH_YOUR_LOCAL_PASSWORD
+keyAlias=falldetect
+# For PKCS12, use the same password as storePassword.
+keyPassword=REPLACE_WITH_YOUR_LOCAL_PASSWORD

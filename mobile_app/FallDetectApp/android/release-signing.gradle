@@ -1,0 +1,76 @@
+// Signing inputs are local files or environment variables, never source secrets.
+// This script has no Android plugin dependency so its validation can be checked
+// without installing an Android SDK.
+def signingProperties = new Properties()
+def signingPropertiesFile = rootProject.file('release-signing.properties')
+if (signingPropertiesFile.isFile()) {
+    signingPropertiesFile.withInputStream { signingProperties.load(it) }
+}
+
+def setting = { String key, String environmentName ->
+    providers.environmentVariable(environmentName)
+        .getOrElse(signingProperties.getProperty(key, ''))
+}
+
+ext.fallDetectReleaseSigning = [
+    storeFile: setting('storeFile', 'FALLDETECT_RELEASE_STORE_FILE'),
+    storeType: setting('storeType', 'FALLDETECT_RELEASE_STORE_TYPE') ?: 'PKCS12',
+    storePassword: setting('storePassword', 'FALLDETECT_RELEASE_STORE_PASSWORD'),
+    keyAlias: setting('keyAlias', 'FALLDETECT_RELEASE_KEY_ALIAS'),
+    keyPassword: setting('keyPassword', 'FALLDETECT_RELEASE_KEY_PASSWORD'),
+]
+
+def configuredCode = providers.gradleProperty('FALLDETECT_VERSION_CODE').getOrElse('1')
+if (!(configuredCode ==~ /[1-9][0-9]{0,9}/) || configuredCode.toLong() > 2100000000L) {
+    throw new GradleException('FALLDETECT_VERSION_CODE must be an integer from 1 to 2100000000.')
+}
+def configuredName = providers.gradleProperty('FALLDETECT_VERSION_NAME').getOrElse('1.0')
+if (!(configuredName ==~ /[A-Za-z0-9][A-Za-z0-9._-]{0,49}/)) {
+    throw new GradleException('FALLDETECT_VERSION_NAME must contain only letters, digits, dots, underscores or hyphens (max 50 characters).')
+}
+ext.fallDetectVersionCode = configuredCode.toInteger()
+ext.fallDetectVersionName = configuredName
+
+def validateReleaseSigning = tasks.register('validateFallDetectReleaseSigning') {
+    group = 'verification'
+    description = 'Validate the private release keystore without using the debug signing key.'
+    doLast {
+        def values = project.ext.fallDetectReleaseSigning
+        def required = ['storeFile', 'storePassword', 'keyAlias', 'keyPassword']
+        def missing = required.findAll { !values[it] }
+        if (!missing.isEmpty()) {
+            throw new GradleException('Missing release signing settings: ' + missing.join(', ') +
+                '. Configure android/release-signing.properties or FALLDETECT_RELEASE_* environment variables. See docs/build-release-apk.md.')
+        }
+        def keyFile = rootProject.file(values.storeFile)
+        if (!keyFile.isFile()) {
+            throw new GradleException('Release keystore file does not exist. Check storeFile in your local signing settings.')
+        }
+        if (keyFile.canonicalFile == project.file('debug.keystore').canonicalFile ||
+            values.keyAlias.equalsIgnoreCase('androiddebugkey')) {
+            throw new GradleException('Release builds require your own keystore and alias, not the Android debug key.')
+        }
+        try {
+            def store = java.security.KeyStore.getInstance(values.storeType)
+            keyFile.withInputStream { store.load(it, values.storePassword.toCharArray()) }
+            if (!store.isKeyEntry(values.keyAlias) ||
+                !(store.getKey(values.keyAlias, values.keyPassword.toCharArray()) instanceof java.security.PrivateKey)) {
+                throw new IllegalArgumentException('Missing private key entry')
+            }
+            def certificate = store.getCertificate(values.keyAlias)
+            if (!(certificate instanceof java.security.cert.X509Certificate)) {
+                throw new IllegalArgumentException('Missing X509 signing certificate')
+            }
+            certificate.checkValidity()
+        } catch (Exception ignored) {
+            // Do not include supplied passwords or keystore contents in errors.
+            throw new GradleException('Cannot validate the release key. Check storeType, passwords, alias and certificate validity.')
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == 'preReleaseBuild' || name == 'validateSigningRelease') {
+        dependsOn(validateReleaseSigning)
+    }
+}
