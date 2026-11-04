@@ -10,12 +10,16 @@ Hai cấu hình (cùng cách chọn window: fall = chỉ window chứa cú ngã,
 test) và dự đoán trên mọi window của trial test (để mô phỏng real-time trong notebook review_model.ipynb).
 
 Dữ liệu vào : ai/data/processed/windows.csv (tạo bởi ai/src/image_preprocessing.py + window_selection.py)
-Kết quả ra  : ai/outputs/logs/<out-name>/<cấu hình>_{fold_metrics,histories,stream_probs}.csv + summary.json
+Kết quả ra  : ai/outputs/logs/<out-name>/<cấu hình>[_s<seed>]_{fold_metrics,histories,stream_probs,val_stream_probs}.csv + split.csv + summary[_s<seed>].json
+              (không truyền --seeds: chạy 1 lần, không có hậu tố _s<seed>)
+Model từng fold: ai/outputs/checkpoints/<out-name>/<cấu hình>[_s<seed>]_fold<k>.pt (review_model.ipynb nạp lại để Grad-CAM, không huấn luyện lại)
 Model cuối  : ai/outputs/checkpoints/mobilenet_v2_<tên cấu hình bỏ "_specaug">.pt (radar_specaug -> mobilenet_v2_radar.pt)
 
 Chạy (trong thư mục ai/notebooks):
-  python train_model.py                          # cross-validation cả 2 cấu hình (~1.5-2 giờ CPU)
-  python train_model.py --experiments radar_specaug # chỉ 1 cấu hình
+  python train_model.py --split loso --out-name loso
+                                                 # LOSO cả 2 cấu hình, chạy 1 lần; cấu hình đã xong thì bỏ qua -> chạy lại được sau khi bị ngắt (--overwrite để chạy lại)
+  python train_model.py --split loso --out-name loso --seeds 0 1 2   # nhiều seed để đo nhiễu (file có hậu tố _s<seed>)
+  python train_model.py --split loso --out-name loso --experiments radar_specaug   # chỉ 1 cấu hình
   python train_model.py --final radar_specaug    # huấn luyện model cuối trên toàn bộ dữ liệu
 Notebook review_model.ipynb import file này để dùng lại dataset / augmentation / hàm đánh giá, không huấn luyện lại.
 """
@@ -45,9 +49,10 @@ LOGS_DIR = AI_DIR / "outputs" / "logs"
 CHECKPOINT_DIR = AI_DIR / "outputs" / "checkpoints"
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
-# Thông số window (khớp ai/src/image_preprocessing.py): 64 frame x 10 Hz = 6.4 s, bước 10 frame = 1 s
+# Thông số window (khớp ai/src/signal_processing.py): 64 frame x 10 Hz = 6.4 s, bước 5 frame = 0.5 s
 WINDOW_SEC = 6.4
-STRIDE_SEC = 1.0
+FRAME_RATE = 10.0
+STRIDE_SEC = 0.5
 
 CONFIG = {
     "n_splits": 5,          # số fold
@@ -62,18 +67,19 @@ CONFIG = {
 }
 EXPERIMENTS = {"baseline": None, "radar_specaug": "radar_specaug"}   # cấu hình -> augmentation (AUGMENTATIONS)
 DEFAULT_EXPERIMENTS = ["baseline", "radar_specaug"]
-RESULT_KEYS = ("fold_metrics", "histories", "stream_probs")
+RESULT_KEYS = ("fold_metrics", "histories", "stream_probs", "val_stream_probs")   # val_stream_probs: để chọn ngưỡng sau huấn luyện
 
 
 # ---------------------------------------------------------------
 # Dữ liệu
 # ---------------------------------------------------------------
-def load_metadata(processed_dir: Path = PROCESSED_DIR):
+def load_metadata(processed_dir: Path = None):
     """Đọc data/processed/windows.csv (tạo bởi ai/src/window_selection.py). Trả về (all_windows, selected, trials).
 
     all_windows: mọi window (mô phỏng real-time); selected: window được chọn, selected == 1 (train/đánh giá);
     trials: 1 dòng/trial với nhãn, loại hoạt động và thời điểm động tác.
     """
+    processed_dir = processed_dir or PROCESSED_DIR
     all_windows = pd.read_csv(processed_dir / "windows.csv")
     # trial_id gốc (vd fall_standing_forward_001) chỉ duy nhất trong từng person -> giữ ở trial_name,
     # còn trial_id (khóa chung cho chia fold, gộp bảng, real-time) = p<person_id>_<trial_name>
@@ -334,12 +340,29 @@ def predict(model, frame: pd.DataFrame) -> np.ndarray:
     return np.concatenate([torch.softmax(model(x.to(DEVICE)), 1)[:, 1].cpu().numpy() for x, _ in loader])
 
 
-def cross_validate(name: str, augmentation: str, split: pd.DataFrame = None) -> dict:
-    """Huấn luyện + đánh giá theo bảng chia `split` (build_split) cho 1 cấu hình; trả về dict các bảng (RESULT_KEYS)."""
-    torch.manual_seed(CONFIG["seed"])
-    np.random.seed(CONFIG["seed"])
+def checkpoint_path(out_name: str, name: str, seed: int, fold: int) -> Path:
+    return CHECKPOINT_DIR / out_name / f"{results_prefix(name, seed)}_fold{fold}.pt"
+
+
+def load_fold_model(out_name: str, name: str, seed: int, fold: int):
+    """Model của 1 fold đã lưu lúc cross_validate (eval mode) + dict thông tin (best_epoch, trials train/val/test...)."""
+    ckpt = torch.load(checkpoint_path(out_name, name, seed, fold), map_location="cpu", weights_only=False)
+    model = build_model()
+    model.load_state_dict(ckpt["model_state_dict"])
+    return model.eval(), ckpt
+
+
+def cross_validate(name: str, augmentation: str, split: pd.DataFrame = None, seed: int = None,
+                   out_name: str = None) -> dict:
+    """Huấn luyện + đánh giá theo bảng chia `split` (build_split) cho 1 cấu hình; trả về dict các bảng (RESULT_KEYS).
+
+    `seed` chỉ đổi khởi tạo lớp cuối, thứ tự batch và augmentation (bảng chia giữ nguyên); None = chạy 1 lần (hạt giống 0),
+    tên file không có hậu tố _s<seed>. Có `out_name` thì lưu model từng fold vào
+    outputs/checkpoints/<out_name>/<cấu hình>[_s<seed>]_fold<k>.pt để review_model.ipynb dùng lại, không phải huấn luyện lại."""
+    torch.manual_seed(seed or 0)
+    np.random.seed(seed or 0)
     all_windows, selected, trials = load_metadata()
-    results = {key: [] for key in (*RESULT_KEYS, "val_stream_probs")}   # val_stream_probs: để chọn ngưỡng (calibration) sau huấn luyện
+    results = {key: [] for key in RESULT_KEYS}
     if split is None:
         split = build_split(trials, selected)
     for fold in sorted(split["fold"].unique()):
@@ -352,7 +375,13 @@ def cross_validate(name: str, augmentation: str, split: pd.DataFrame = None) -> 
         print(f"\n[{name}] fold {fold}: train {len(fit_df)} / val {len(val_df)} / test {len(test_df)} window "
               f"({len(fit_trials)} / {len(val_trials)} / {len(test_trials)} trial)", flush=True)
         start = time.time()
-        model, history, best_epoch = train_one_fold(fit_df, val_df, augmentation, log_prefix=f"  [{name} f{fold}] ")
+        model, history, best_epoch = train_one_fold(fit_df, val_df, augmentation, log_prefix=f"  [{results_prefix(name, seed)} f{fold}] ")
+        if out_name:
+            path = checkpoint_path(out_name, name, seed, fold)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            torch.save({"model_state_dict": model.state_dict(), "experiment": name, "seed": seed, "fold": int(fold),
+                        "best_epoch": best_epoch, "config": CONFIG, "processed": str(PROCESSED_DIR),
+                        "trials": {"train": fit_trials, "val": val_trials, "test": test_trials}}, path)
 
         stream_df = all_windows[all_windows["trial_id"].isin(test_trials)]
         stream = stream_df[["trial_id", "window_id", "label_id"]].assign(prob=predict(model, stream_df), fold=fold)
@@ -371,9 +400,20 @@ def cross_validate(name: str, augmentation: str, split: pd.DataFrame = None) -> 
     return {key: pd.concat(frames, ignore_index=True) for key, frames in results.items()}
 
 
-def load_results(name: str, out_name: str = "cv_specaug") -> dict:
-    """Đọc kết quả CV đã lưu của 1 cấu hình."""
-    return {key: pd.read_csv(LOGS_DIR / out_name / f"{name}_{key}.csv") for key in RESULT_KEYS}
+def results_prefix(name: str, seed: int = None) -> str:
+    return name if seed is None else f"{name}_s{seed}"      # seed=None: chạy 1 lần, không có hậu tố
+
+
+def load_results(name: str, out_name: str = "cv_specaug", seed: int = None) -> dict:
+    """Đọc kết quả CV đã lưu của 1 cấu hình (và 1 seed)."""
+    return {key: pd.read_csv(LOGS_DIR / out_name / f"{results_prefix(name, seed)}_{key}.csv") for key in RESULT_KEYS}
+
+
+def available_seeds(name: str, out_name: str) -> list:
+    """Các seed đã chạy xong cho cấu hình này (có fold_metrics); None = lần chạy 1 lần không đặt seed."""
+    files = (LOGS_DIR / out_name).glob(f"{name}_s*_fold_metrics.csv")
+    seeds = sorted(int(f.name[len(name) + 2:].split("_")[0]) for f in files)
+    return ([None] if (LOGS_DIR / out_name / f"{name}_fold_metrics.csv").exists() else []) + seeds
 
 
 # ---------------------------------------------------------------
@@ -453,14 +493,25 @@ def main():
     parser.add_argument("--experiments", nargs="+", default=DEFAULT_EXPERIMENTS, choices=list(EXPERIMENTS))
     parser.add_argument("--epochs", type=int, default=CONFIG["epochs"])
     parser.add_argument("--patience", type=int, default=CONFIG["patience"])
-    parser.add_argument("--out-name", default="cv_specaug", help="Thư mục kết quả trong outputs/logs/")
+    parser.add_argument("--out-name", default="cv_specaug",
+                        help="Thư mục kết quả trong outputs/logs/ (model từng fold: outputs/checkpoints/<out-name>/)")
+    parser.add_argument("--seeds", nargs="+", type=int, default=None,
+                        help="Bỏ trống = chạy 1 lần, file không có hậu tố _s<seed>. Nhiều seed (vd 0 1 2): khởi tạo + thứ tự batch "
+                             "+ augmentation khác nhau, bảng chia giữ nguyên, mỗi seed ghi file _s<seed> riêng")
+    parser.add_argument("--overwrite", action="store_true",
+                        help="Chạy lại cả (cấu hình, seed) đã có kết quả (mặc định: bỏ qua)")
     parser.add_argument("--split", choices=("cv", "loso"), default="cv",
                         help="cv = 5-fold theo trial; loso = leave-one-person-out (mỗi fold test 1 người)")
     parser.add_argument("--split-only", action="store_true",
                         help="Chỉ ghi split.csv (bảng chia train/val/test) rồi thoát, không huấn luyện")
     parser.add_argument("--final", choices=list(EXPERIMENTS), default=None,
                         help="Huấn luyện model cuối trên toàn bộ dữ liệu cho cấu hình này (bỏ qua cross-validation)")
+    parser.add_argument("--processed", type=Path, default=None,
+                        help="Thư mục dataset (mặc định ai/data/processed, bước trượt 0.5 s)")
     args = parser.parse_args()
+    if args.processed:
+        global PROCESSED_DIR
+        PROCESSED_DIR = args.processed.resolve()
     CONFIG.update(epochs=args.epochs, patience=args.patience)
     print(f"Thiết bị: {DEVICE} | dữ liệu: {PROCESSED_DIR} | cấu hình: {CONFIG}", flush=True)
 
@@ -476,19 +527,24 @@ def main():
     print(f"Chế độ chia: {args.split} | bảng chia: {out_dir / 'split.csv'}", flush=True)
     if args.split_only:
         return
-    summary = {}
-    for name in args.experiments:
-        print(f"\n=== {name} (augmentation: {EXPERIMENTS[name]}) ===", flush=True)
-        results = cross_validate(name, EXPERIMENTS[name], split)
-        for key, frame in results.items():
-            frame.to_csv(out_dir / f"{name}_{key}.csv", index=False)
-        fm = results["fold_metrics"]
-        summary[name] = {**{m: f"{fm[m].mean():.3f} ± {fm[m].std():.3f}" for m in ("accuracy", "precision", "recall", "f1")},
-                         **realtime_summary(realtime_eval(results["stream_probs"], trials))}
-        print(json.dumps(summary[name], indent=2, ensure_ascii=False, default=float), flush=True)
-    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False, default=float),
-                                          encoding="utf-8")
-    print(f"\nĐã lưu kết quả: {out_dir}")
+    for seed in args.seeds or [None]:             # vòng seed ở ngoài: xong seed đầu là đã có đủ các cấu hình để so sánh
+        summary_path = out_dir / ("summary.json" if seed is None else f"summary_s{seed}.json")
+        summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else {}
+        for name in args.experiments:
+            prefix = results_prefix(name, seed)
+            if (out_dir / f"{prefix}_fold_metrics.csv").exists() and not args.overwrite:
+                print(f"\n=== {prefix}: đã có kết quả, bỏ qua (--overwrite để chạy lại) ===", flush=True)
+                continue
+            print(f"\n=== {prefix} (augmentation: {EXPERIMENTS[name]}) ===", flush=True)
+            results = cross_validate(name, EXPERIMENTS[name], split, seed, args.out_name)
+            for key, frame in results.items():
+                frame.to_csv(out_dir / f"{prefix}_{key}.csv", index=False)
+            fm = results["fold_metrics"]
+            summary[name] = {**{m: f"{fm[m].mean():.3f} ± {fm[m].std():.3f}" for m in ("accuracy", "precision", "recall", "f1")},
+                             **realtime_summary(realtime_eval(results["stream_probs"], trials))}
+            print(json.dumps(summary[name], indent=2, ensure_ascii=False, default=float), flush=True)
+            summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False, default=float), encoding="utf-8")
+    print(f"\nĐã lưu kết quả: {out_dir} | model từng fold: {CHECKPOINT_DIR / args.out_name}")
 
 
 if __name__ == "__main__":

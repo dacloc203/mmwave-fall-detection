@@ -12,7 +12,7 @@ import numpy as np
 from dsp import N_FFT, ColumnExtractor
 
 WINDOW_SIZE = 64            # frame / window = 6.4 s
-STRIDE = 10                 # bước trượt = 1 s
+STRIDE = 5                  # bước trượt = 0.5 s
 RESIZE_TO = 224             # khớp input MobileNetV2
 CLIP_PERCENTILES = (1.0, 99.0)
 

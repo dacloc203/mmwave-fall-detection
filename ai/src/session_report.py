@@ -11,7 +11,7 @@ Với mỗi trial:
   - peak_db: độ nổi của động tác (dB vượt nền nhiễu của từng bin vận tốc)
   - dominant_slice: lát khoảng cách có công suất chuyển động lớn nhất quanh đỉnh (đa dạng vị trí?)
   - neg_fraction: tỉ lệ công suất ở vận tốc âm quanh đỉnh (âm = tiến lại gần radar; đa dạng hướng?)
-  - windows_with_event: số window (6.4 s, bước 1 s) chứa trọn động tác
+  - windows_with_event: số window (6.4 s, bước 0.5 s) chứa trọn động tác
 Walking: tỉ lệ thời gian thấy chuyển động, tỉ lệ công suất theo lát khoảng cách.
 Kèm cờ cảnh báo và ảnh tổng hợp mỗi loại hoạt động (outputs/figures/session_report/<person>/).
 Các ngưỡng cờ (PRE_CUE_RATIO_WARN, MIN_PEAK_DB, SEEN_DB, MIN_SEEN_FRACTION) là tự chọn, chỉ để

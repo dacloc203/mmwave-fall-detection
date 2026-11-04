@@ -46,7 +46,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from signal_processing import FRAME_RATE, WINDOW_SIZE, STRIDE, velocity_axis
+from signal_processing import FRAME_RATE, WINDOW_SIZE, velocity_axis
 from image_preprocessing import WINDOWS_FILENAME, WINDOW_FIELDS as BASE_FIELDS
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -177,7 +177,7 @@ def process_trial(trial: dict, window_rows: list[dict], processed_dir: Path, ove
     trial_id = trial["trial_id"]
     key = (trial["person_id"], trial_id)          # trial_id chỉ duy nhất trong từng person
     window_rows.sort(key=lambda r: int(r["window_id"]))
-    starts = [int(r["window_id"]) * STRIDE for r in window_rows]
+    starts = [int(r["start_frame"]) for r in window_rows]
     empty_info = {"peak": None, "onset": None, "offset": None, "threshold": None, "peak_score": None}
 
     if trial.get("label") != "fall":

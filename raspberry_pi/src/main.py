@@ -23,7 +23,7 @@ from pathlib import Path
 
 from alert_manager import FallAlarm
 from dsp import FRAME_RATE
-from spectrogram import OnlineSpectrogram
+from spectrogram import STRIDE, WINDOW_SIZE, OnlineSpectrogram
 from sources import PI_ROOT, RECORDINGS, FileSource, Recorder, resolve_h5
 
 DEFAULT_CKPT = PI_ROOT / "models" / "mobilenet_v2_radar.pt"
@@ -50,9 +50,9 @@ def print_row(row):
           f"model={ms_model:.0f}ms" + ("   >>> BÁO ĐỘNG NGÃ" if fired else ""), flush=True)
 
 
-def run(source, classifier, threshold: float, consecutive: int, on_alarm=None):
+def run(source, classifier, threshold: float, consecutive: int, on_alarm=None, stride: int = STRIDE):
     """1 process: chạy hết nguồn; trả list (window, kết thúc_giây, P(fall), báo_động, ms_dsp, ms_model). Gọi on_alarm(end_sec) khi báo động."""
-    dsp, alarm, rows = OnlineSpectrogram(), FallAlarm(threshold, consecutive), []
+    dsp, alarm, rows = OnlineSpectrogram(WINDOW_SIZE, stride), FallAlarm(threshold, consecutive), []
     for i, frame in enumerate(source):
         t0 = time.perf_counter()
         image = dsp.push(frame)
@@ -71,7 +71,7 @@ def run(source, classifier, threshold: float, consecutive: int, on_alarm=None):
 
 
 def run_multiprocess(source_factory, checkpoint, threshold=None, consecutive=None, drop_when_full=False,
-                     watchdog_sec=None, cores=(0, 1, 2)):
+                     watchdog_sec=None, cores=(0, 1, 2), stride=STRIDE):
     """3 process nối bằng Queue (workers.py). Trả list như run(); ms_dsp = thời gian gom window + tạo ảnh (core 1)."""
     import workers
     ctx = mp.get_context("spawn")          # cùng hành vi trên Windows và Linux, tránh fork cùng PyTorch
@@ -79,7 +79,7 @@ def run_multiprocess(source_factory, checkpoint, threshold=None, consecutive=Non
     stop = ctx.Event()
     procs = [
         ctx.Process(target=workers.sensor_worker, args=(source_factory, sensor_q, stop, cores[0], drop_when_full), name="sensor"),
-        ctx.Process(target=workers.inference_worker, args=(str(checkpoint), sensor_q, result_q, cores[1], threshold, consecutive), name="inference"),
+        ctx.Process(target=workers.inference_worker, args=(str(checkpoint), sensor_q, result_q, cores[1], threshold, consecutive, stride), name="inference"),
         ctx.Process(target=workers.alert_worker, args=(result_q, report_q, cores[2], watchdog_sec), name="alert"),
     ]
     rows = []
@@ -126,6 +126,7 @@ def main():
     parser.add_argument("--multiprocess", action="store_true", help="3 process (core 0 thu+FFT, core 1 model, core 2 báo động)")
     parser.add_argument("--threshold", type=float, default=None)
     parser.add_argument("--consecutive", type=int, default=None)
+    parser.add_argument("--stride", type=int, default=STRIDE, help="bước trượt window (số frame, 10 Hz): 5 = 0.5 s (mặc định, khớp dataset); N của luật báo động tính theo số window")
     args = parser.parse_args()
     if args.radar:
         from xm125 import DEFAULT_PORT, Xm125Source
@@ -144,14 +145,14 @@ def main():
         folder.mkdir(parents=True, exist_ok=True)
         factory = functools.partial(Recorder, factory, folder / f"{name}.npy")
     if args.multiprocess:
-        rows = run_multiprocess(factory, args.checkpoint, args.threshold, args.consecutive, drop_when_full=drop)
+        rows = run_multiprocess(factory, args.checkpoint, args.threshold, args.consecutive, drop_when_full=drop, stride=args.stride)
     else:
         from inference import FallClassifier
         clf = FallClassifier(args.checkpoint)
         source = factory()
         try:
             rows = run(source, clf, clf.threshold if args.threshold is None else args.threshold,
-                       args.consecutive or clf.consecutive)
+                       args.consecutive or clf.consecutive, stride=args.stride)
         finally:
             if hasattr(source, "close"):
                 source.close()

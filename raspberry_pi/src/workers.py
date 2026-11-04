@@ -54,12 +54,12 @@ def sensor_worker(source_factory, sensor_q, stop_event, core=None, drop_when_ful
         sensor_q.put(SENTINEL)
 
 
-def inference_worker(checkpoint, sensor_q, result_q, core=None, threshold=None, consecutive=None):
+def inference_worker(checkpoint, sensor_q, result_q, core=None, threshold=None, consecutive=None, stride=None):
     pin_to_core(core, "inference")
     import torch
     torch.set_num_threads(1)               # process này chỉ có 1 core, tránh PyTorch mở thêm thread tranh chấp
     from inference import FallClassifier   # nạp trong process để core 0/2 không phải import torch
-    imager, last_seq, k = WindowImager(), -1, 0
+    imager, last_seq, k = (WindowImager() if stride is None else WindowImager(stride=stride)), -1, 0
     try:
         clf = FallClassifier(checkpoint)
         result_q.put(("ready", clf.threshold if threshold is None else threshold,

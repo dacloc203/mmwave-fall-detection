@@ -4,7 +4,7 @@ Bước 1 - Tạo spectrogram từ dữ liệu thô (.h5) và cắt MỌI window
 Với mỗi trial trong data/raw/person_<id>/metadata.csv (quy trình thu 12 s, có bíp báo động tác):
   DSP (signal_processing.py): DC removal -> FFT theo sweep -> năng lượng -> cộng 3 range bin
   -> ma trận năng lượng Doppler (n_frames x 64 bin vận tốc).
-  Cắt window 64 frame (6.4 s), bước 10 frame (1 s) -> 6 window/trial.
+  Cắt window 64 frame (6.4 s), bước 5 frame (0.5 s) -> 12 window/trial (start_frame = window_id x 5).
   Mỗi window: dB -> cắt percentile 1-99% -> min-max về [0, 1] -> resize 224x224 -> .npy (train) + .png (xem).
 
 Bỏ qua: trial trong data/processed/person_<id>/exclude.csv (trial_id,reason; ghi tay) và person thu theo
@@ -12,7 +12,7 @@ quy trình cũ (metadata không có cột action_cue_sec). data/raw/ chỉ chứ
 
 Đầu ra (data/processed/):
   - person_<id>/<trial>/<trial>_FULLTRIAL.npy/.png : năng lượng Doppler toàn trial (n_frames x 64) + ảnh xem
-  - person_<id>/<trial>/<trial>_spec_000k.npy/.png : cả 6 window
+  - person_<id>/<trial>/<trial>_spec_00kk.npy/.png : cả 12 window
   - trials.csv  : 1 dòng/trial: nhãn, thời điểm bíp, đường dẫn FULLTRIAL
   - windows.csv : 1 dòng/window, CHƯA có cột selected (bước 2 ghi thêm)
 
@@ -36,7 +36,7 @@ import matplotlib.pyplot as plt
 
 from signal_processing import (
     load_iq_frames, compute_doppler_columns, build_spectrogram, window_to_image, to_db, velocity_axis,
-    FRAME_RATE, WINDOW_SIZE, STRIDE,
+    FRAME_RATE, STRIDE,
 )
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -46,7 +46,7 @@ TRIALS_FILENAME = "trials.csv"
 METADATA_KEYS = ["trial_id", "person_id", "label", "posture", "direction", "activity", "action_cue_sec"]
 TRIAL_FIELDS = METADATA_KEYS + ["n_frames", "fulltrial_npy", "fulltrial_png", "distance_m", "facing"]
 WINDOWS_FILENAME = "windows.csv"
-WINDOW_FIELDS = ["trial_id", "person_id", "window_id", "npy_path", "png_path", "label", "posture",
+WINDOW_FIELDS = ["trial_id", "person_id", "window_id", "start_frame", "npy_path", "png_path", "label", "posture",
                  "direction", "activity", "action_cue_sec"]
 
 
@@ -115,10 +115,10 @@ def process_person(person_dir: Path, out_dir: Path) -> tuple[list[dict], list[di
                  "distance_m": row.get("distance_m", ""), "facing": row.get("facing", "")}
         trials.append(trial)
 
-        specs = build_spectrogram(doppler_columns, window_size=WINDOW_SIZE, stride=STRIDE)
+        specs = build_spectrogram(doppler_columns)
         for idx, spec in enumerate(specs):
             win_npy, win_png = save_window(spec, f"{trial_id}_spec_{idx:04d}", trial_dir)
-            windows.append({**{k: trial[k] for k in WINDOW_FIELDS if k in trial}, "window_id": idx,
+            windows.append({**{k: trial[k] for k in WINDOW_FIELDS if k in trial}, "window_id": idx, "start_frame": idx * STRIDE,
                             "npy_path": win_npy.relative_to(out_dir).as_posix(),
                             "png_path": win_png.relative_to(out_dir).as_posix()})
         print(f"  [{i:3d}/{len(rows)}] {trial_id:32s} {len(doppler_columns)} frame | {len(specs)} window",
