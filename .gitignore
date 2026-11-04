@@ -21,3 +21,7 @@ node_modules/
 
 # bản ghi radar thô (main.py --record)
 raspberry_pi/recordings/
+
+# Tài liệu chỉ lưu trên máy
+/IoT_system_RFD.docx
+/sensors-26-02650.pdf
