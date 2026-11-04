@@ -73,9 +73,6 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
-apply from: "../release-signing.gradle"
-def releaseSigningValues = project.ext.fallDetectReleaseSigning
-
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -86,8 +83,8 @@ android {
         applicationId "com.falldetectapp"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode project.ext.fallDetectVersionCode
-        versionName project.ext.fallDetectVersionName
+        versionCode 1
+        versionName "1.0"
     }
     signingConfigs {
         debug {
@@ -96,22 +93,15 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
-        release {
-            if (releaseSigningValues.storeFile) {
-                storeFile rootProject.file(releaseSigningValues.storeFile)
-            }
-            storeType = releaseSigningValues.storeType
-            storePassword = releaseSigningValues.storePassword ?: null
-            keyAlias = releaseSigningValues.keyAlias ?: null
-            keyPassword = releaseSigningValues.keyPassword ?: null
-        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            signingConfig signingConfigs.release
+            // Caution! In production, you need to generate your own keystore file.
+            // see https://reactnative.dev/docs/signed-apk-android.
+            signingConfig signingConfigs.debug
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
