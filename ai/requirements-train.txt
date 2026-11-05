@@ -1,0 +1,7 @@
+# Cài PyTorch + torchvision CUDA riêng theo HUONG_DAN_TRAIN_CUDA.md.
+# File này không đổi bản torch đang có trong môi trường.
+numpy==2.1.1
+opencv-python==4.11.0.86
+matplotlib==3.10.3
+pandas==2.3.3
+scikit-learn==1.7.2

@@ -8,10 +8,20 @@ venv/
 # Dữ liệu sinh ra (tạo lại bằng image_preprocessing.py + window_selection.py),
 # NHƯNG giữ các file ghi tay trong processed/person_<id>/
 ai/data/processed/*
+!ai/data/processed/trials.csv
+!ai/data/processed/windows.csv
+!ai/data/processed/dataset.json
 !ai/data/processed/person_*/
 ai/data/processed/person_*/*
 !ai/data/processed/person_*/exclude.csv
 !ai/data/processed/person_*/window_overrides.csv
+# Chia sẻ ảnh đầu vào model để PC khác pull về train trực tiếp.
+# PNG, phổ FULLTRIAL và log tạm vẫn chỉ lưu trên máy tạo dữ liệu.
+!ai/data/processed/person_*/*/
+ai/data/processed/person_*/*/*
+!ai/data/processed/person_*/*/*_spec_*.npy
+# Bản lưu dataset stride 0.5 s trước khi chuyển processed sang stride 1 s
+ai/data/processed_05s/
 ai/outputs/figures/
 # model từng fold của train_model.py (nhiều seed, ~9 MB/file); chỉ mobilenet_v2_radar.pt ở thư mục gốc được theo dõi
 ai/outputs/checkpoints/*/

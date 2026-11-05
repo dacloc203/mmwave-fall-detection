@@ -40,6 +40,7 @@ if hasattr(sys.stdout, "reconfigure"):
 import argparse
 import csv
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import numpy as np
 import matplotlib
@@ -161,9 +162,18 @@ def save_review_figure(doppler_columns, curve, rule, starts, selected, info, sea
     axes[2].invert_yaxis()
     axes[2].set_xlabel("Time (s)")
     fig.tight_layout()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(str(out_path), dpi=100)
-    plt.close(fig)
+    temporary = None
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        # Ghi file mới trước, tránh mở ảnh đích bằng w+b và làm mất ảnh cũ khi lưu lỗi.
+        with NamedTemporaryFile(dir=out_path.parent, suffix=".png", delete=False) as handle:
+            temporary = Path(handle.name)
+        fig.savefig(str(temporary), format="png", dpi=100)
+        temporary.replace(out_path)
+    finally:
+        plt.close(fig)
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------
@@ -200,6 +210,10 @@ def process_trial(trial: dict, window_rows: list[dict], processed_dir: Path, ove
             info["auto_reasons"] = reasons
         if key in overrides:
             selected = overrides[key]
+            invalid = set(selected) - set(range(len(starts)))
+            if invalid:
+                raise ValueError(f"person_{key[0]}/{trial_id}: override chứa window_id không tồn tại {sorted(invalid)}; "
+                                 "quy đổi window_overrides.csv theo start_frame khi đổi stride")
             reasons = {k: "manual_keep" if k in selected else "manual_drop" for k in range(len(starts))}
 
     def fmt(value, scale=1.0):
@@ -212,9 +226,13 @@ def process_trial(trial: dict, window_rows: list[dict], processed_dir: Path, ove
                  event_end_sec=fmt(None if info["offset"] is None else info["offset"] + 1, 1 / FRAME_RATE),
                  threshold=fmt(info["threshold"]), peak_score=fmt(info["peak_score"]))
     if fig_dir is not None and doppler_columns is not None:
-        save_review_figure(doppler_columns, curve, rule, starts, selected, info, search_range,
-                           trial_id, trial.get("label", ""),
-                           fig_dir / f"person_{trial['person_id']}" / f"{trial_id}.png")
+        out_path = fig_dir / f"person_{trial['person_id']}" / f"{trial_id}.png"
+        try:
+            save_review_figure(doppler_columns, curve, rule, starts, selected, info, search_range,
+                               trial_id, trial.get("label", ""), out_path)
+        except OSError as exc:
+            info["figure_error"] = f"{out_path}: {exc}"
+            print(f"[CẢNH BÁO] Không lưu được ảnh duyệt {info['figure_error']}; vẫn giữ kết quả chọn window", flush=True)
     return info, selected
 
 
@@ -257,7 +275,10 @@ def main():
     overrides = {}
     for person_id in sorted({t["person_id"] for t in trials}):
         for r in read_csv_rows(processed_dir / f"person_{person_id}" / "window_overrides.csv"):
-            overrides[(person_id, r["trial_id"].strip())] = [int(x) for x in (r.get("window_ids") or "").split(";") if x.strip()]
+            key = (person_id, r["trial_id"].strip())
+            if key in overrides:
+                print(f"[CẢNH BÁO] person_{person_id}/window_overrides.csv: trùng trial '{key[1]}', dùng dòng cuối")
+            overrides[key] = [int(x) for x in (r.get("window_ids") or "").split(";") if x.strip()]
     unknown = sorted(set(overrides) - {(t["person_id"], t["trial_id"]) for t in trials})
     for person_id, trial_id in unknown:
         print(f"[CẢNH BÁO] person_{person_id}/window_overrides.csv: không có trial '{trial_id}' (gõ sai tên hoặc trial đã bị exclude)")
@@ -267,10 +288,12 @@ def main():
         del overrides[(person_id, trial_id)]
     print(f"{len(trials)} trial | {len(overrides) - len(unknown)} trial chọn window thủ công | quy tắc: {args.rule}")
 
-    all_rows, to_review = [], []
+    all_rows, to_review, figure_failures = [], [], []
     for i, trial in enumerate(trials, 1):
         rows = windows_by_trial.get((trial["person_id"], trial["trial_id"]), [])
         info, selected = process_trial(trial, rows, processed_dir, overrides, fig_dir, args.rule)
+        if "figure_error" in info:
+            figure_failures.append(info["figure_error"])
         all_rows += rows
         if info["onset"] is not None:
             on, off = info["onset"] / FRAME_RATE, (info["offset"] + 1) / FRAME_RATE
@@ -298,6 +321,10 @@ def main():
     print(f"  Dataset: {processed_dir.as_posix()}")
     if fig_dir is not None:
         print(f"  Ảnh duyệt: {fig_dir.as_posix()}")
+    if figure_failures:
+        print(f"  CẢNH BÁO: {len(figure_failures)} ảnh duyệt chưa cập nhật; windows.csv đã ghi xong:")
+        for error in figure_failures:
+            print(f"    {error}")
 
 
 if __name__ == "__main__":

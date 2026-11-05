@@ -49,10 +49,10 @@ LOGS_DIR = AI_DIR / "outputs" / "logs"
 CHECKPOINT_DIR = AI_DIR / "outputs" / "checkpoints"
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
-# Thông số window (khớp ai/src/signal_processing.py): 64 frame x 10 Hz = 6.4 s, bước 5 frame = 0.5 s
+# Dataset mặc định: cửa sổ 6.4 s, bước 1 s. Bộ khác đọc thời gian từ start_frame trong windows.csv.
 WINDOW_SEC = 6.4
 FRAME_RATE = 10.0
-STRIDE_SEC = 0.5
+STRIDE_SEC = 1.0
 
 CONFIG = {
     "n_splits": 5,          # số fold
@@ -87,10 +87,13 @@ def load_metadata(processed_dir: Path = None):
     all_windows["trial_id"] = "p" + all_windows["person_id"].astype(str) + "_" + all_windows["trial_name"]
     all_windows["label_id"] = (all_windows["label"] == "fall").astype(int)
     all_windows["npy_file"] = all_windows["npy_path"].map(lambda p: str(processed_dir / p))
+    all_windows["stride_sec"] = all_windows.groupby("trial_id")["start_frame"].transform(
+        lambda starts: starts.sort_values().diff().dropna().min() / FRAME_RATE).fillna(STRIDE_SEC)
     selected = all_windows[all_windows["selected"] == 1].reset_index(drop=True)
     trials = all_windows.groupby("trial_id", as_index=False).agg(
         person_id=("person_id", "first"), trial_name=("trial_name", "first"), label=("label", "first"),
-        label_id=("label_id", "first"), n_windows=("window_id", "size"), event_time_sec=("event_time_sec", "first"))
+        label_id=("label_id", "first"), n_windows=("window_id", "size"), event_time_sec=("event_time_sec", "first"),
+        stride_sec=("stride_sec", "first"))
     trials["activity_type"] = trials["trial_name"].str.rsplit("_", n=1).str[0]
     return all_windows, selected, trials
 
@@ -345,9 +348,9 @@ def checkpoint_path(out_name: str, name: str, seed: int, fold: int) -> Path:
 
 
 def load_fold_model(out_name: str, name: str, seed: int, fold: int):
-    """Model của 1 fold đã lưu lúc cross_validate (eval mode) + dict thông tin (best_epoch, trials train/val/test...)."""
+    """Model fold trên CPU để notebook Grad-CAM dùng được cả trên PC CUDA, cùng thông tin checkpoint."""
     ckpt = torch.load(checkpoint_path(out_name, name, seed, fold), map_location="cpu", weights_only=False)
-    model = build_model()
+    model = build_model().cpu()
     model.load_state_dict(ckpt["model_state_dict"])
     return model.eval(), ckpt
 
@@ -384,9 +387,9 @@ def cross_validate(name: str, augmentation: str, split: pd.DataFrame = None, see
                         "trials": {"train": fit_trials, "val": val_trials, "test": test_trials}}, path)
 
         stream_df = all_windows[all_windows["trial_id"].isin(test_trials)]
-        stream = stream_df[["trial_id", "window_id", "label_id"]].assign(prob=predict(model, stream_df), fold=fold)
+        stream = stream_df[["trial_id", "window_id", "start_frame", "label_id"]].assign(prob=predict(model, stream_df), fold=fold)
         val_stream_df = all_windows[all_windows["trial_id"].isin(val_trials)]
-        results["val_stream_probs"].append(val_stream_df[["trial_id", "window_id", "label_id"]].assign(
+        results["val_stream_probs"].append(val_stream_df[["trial_id", "window_id", "start_frame", "label_id"]].assign(
             prob=predict(model, val_stream_df), fold=fold))
         test_preds = selected_predictions(stream, test_df)
         metrics = classification_metrics(test_preds["label_id"].to_numpy(), test_preds["prob"].to_numpy())
@@ -438,13 +441,21 @@ def count_alarms(probs, threshold: float, consecutive: int) -> int:
     return alarms
 
 
+def window_end_times(stream: pd.DataFrame, stride_sec: float = STRIDE_SEC) -> np.ndarray:
+    """Thời điểm cuối window theo start_frame; CSV cũ dùng bước trượt của trial trong metadata."""
+    if "start_frame" in stream:
+        return stream["start_frame"].to_numpy() / FRAME_RATE + WINDOW_SEC
+    return stream["window_id"].to_numpy() * stride_sec + WINDOW_SEC
+
+
 def realtime_eval(stream_probs: pd.DataFrame, trials: pd.DataFrame, threshold: float = 0.5, consecutive: int = 2):
     """Trial fall: phát hiện nếu có báo động ở window kết thúc sau thời điểm ngã; báo động trước đó = báo sai sớm.
     Trial non-fall: mọi báo động là báo nhầm."""
     rows = []
     for t in trials.itertuples():
-        probs = stream_probs[stream_probs["trial_id"] == t.trial_id].sort_values("window_id")["prob"].to_numpy()
-        window_end = np.arange(len(probs)) * STRIDE_SEC + WINDOW_SEC
+        stream = stream_probs[stream_probs["trial_id"] == t.trial_id].sort_values("window_id")
+        probs = stream["prob"].to_numpy()
+        window_end = window_end_times(stream, getattr(t, "stride_sec", STRIDE_SEC))
         row = {"trial_id": t.trial_id, "label": t.label, "activity_type": t.activity_type}
         if t.label == "fall":
             after = window_end >= t.event_time_sec
@@ -489,7 +500,10 @@ def train_final(name: str, threshold: float = 0.3, consecutive: int = 3) -> Path
 
 
 def main():
+    global DEVICE
     parser = argparse.ArgumentParser(description="Huấn luyện MobileNetV2 phát hiện ngã (cross-validation theo trial)")
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto",
+                        help="auto tự chọn CUDA nếu có; cuda yêu cầu GPU và báo lỗi nếu CUDA không khả dụng")
     parser.add_argument("--experiments", nargs="+", default=DEFAULT_EXPERIMENTS, choices=list(EXPERIMENTS))
     parser.add_argument("--epochs", type=int, default=CONFIG["epochs"])
     parser.add_argument("--patience", type=int, default=CONFIG["patience"])
@@ -507,13 +521,19 @@ def main():
     parser.add_argument("--final", choices=list(EXPERIMENTS), default=None,
                         help="Huấn luyện model cuối trên toàn bộ dữ liệu cho cấu hình này (bỏ qua cross-validation)")
     parser.add_argument("--processed", type=Path, default=None,
-                        help="Thư mục dataset (mặc định ai/data/processed, bước trượt 0.5 s)")
+                        help="Thư mục dataset (mặc định ai/data/processed, bước trượt 1 s)")
     args = parser.parse_args()
+    if args.device == "cuda" and not torch.cuda.is_available():
+        parser.error("Đã yêu cầu --device cuda nhưng PyTorch không nhận CUDA. Kiểm tra driver NVIDIA và cài bản PyTorch CUDA.")
+    if args.device != "auto":
+        DEVICE = args.device
     if args.processed:
         global PROCESSED_DIR
         PROCESSED_DIR = args.processed.resolve()
     CONFIG.update(epochs=args.epochs, patience=args.patience)
     print(f"Thiết bị: {DEVICE} | dữ liệu: {PROCESSED_DIR} | cấu hình: {CONFIG}", flush=True)
+    if DEVICE == "cuda":
+        print(f"GPU: {torch.cuda.get_device_name(0)} | PyTorch: {torch.__version__} | CUDA: {torch.version.cuda}", flush=True)
 
     if args.final:
         print(f"Đã lưu model cuối: {train_final(args.final)}")

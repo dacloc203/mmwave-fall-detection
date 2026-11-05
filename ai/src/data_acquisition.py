@@ -20,7 +20,7 @@ DATA_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "data", "raw")
 )
 
-RECORD_SEC = 12.0           # mọi trial (fall, non-fall, walking): 12 s = 12 window 6.4 s (stride 0.5 s)
+RECORD_SEC = 12.0           # mọi trial: 12 s; dataset stride 1 s tạo 6 window dài 6.4 s
 COUNTDOWN_SEC = 3           # đếm ngược trước khi ghi để vào vị trí (không bị ghi vào dữ liệu)
 ACTION_CUE_SEC = 4.0        # bíp báo thực hiện động tác. person_1 thu với 4.5 s: động tác bắt đầu ~1.0 s và
                             # kết thúc ~3.4 s sau bíp (trung vị) -> bíp 4.0 s để động tác xong trước ~7.4 s,
