@@ -37,6 +37,7 @@ local.properties
 *.p12
 *.pfx
 /android/release-signing.properties
+/android/keystore.properties
 .kotlin/
 
 # node.js

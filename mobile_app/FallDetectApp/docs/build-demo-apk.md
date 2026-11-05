@@ -1,8 +1,8 @@
 # Xuất APK demo chạy độc lập với Metro
 
-Cập nhật 04/11/2026. Cấu hình Android được khôi phục về trước phần thiết lập khóa phát hành riêng: bản release sử dụng `android/app/debug.keystore` đã có trong project. Cách này phù hợp cài thử/demo; khi phát hành lâu dài sẽ thiết lập khóa riêng sau.
+Cập nhật 05/11/2026. Sau thay đổi `329e61d`, bản release mặc định dùng khóa riêng bạn đã cấu hình. Muốn tiếp tục xuất demo bằng `android/app/debug.keystore` có sẵn, thêm cờ **`-PFALLDETECT_DEMO_APK=true`** vào lệnh build bên dưới. Không tự chuyển sang debug key khi thiếu khóa riêng.
 
-Các chức năng MQTT, Firebase/Notifee, đồng bộ lịch sử API, Redux, cài đặt và chủ đề được giữ nguyên. Phần hoàn tác chỉ gỡ cấu hình ký riêng, workflow APK yêu cầu Secrets và hướng dẫn ký riêng đang áp dụng.
+Các chức năng MQTT, Firebase/Notifee, đồng bộ lịch sử API, Redux, cài đặt và chủ đề được giữ nguyên. Xem [kiểm tra cấu hình Windows/APK](windows-apk-build.md) để xử lý lỗi Ninja 260 ký tự và lưu thông tin khóa riêng local trước khi pull.
 
 ## 1. Pull bản đã hoàn tác
 
@@ -14,7 +14,7 @@ git switch updateApp
 git pull --ff-only origin updateApp
 ```
 
-Nếu bạn đã tạo file khóa riêng hoặc `android/release-signing.properties`, cứ giữ để dùng sau. Bản demo không đọc file này. Quy tắc Git ignore cho khóa/mật khẩu vẫn được giữ để các file local đã tạo không bị đưa nhầm lên Git.
+Nếu bạn đã tạo file khóa riêng, cứ giữ và sao lưu để dùng sau. Bản demo có cờ trên dùng debug keystore; quy tắc Git ignore cho khóa/mật khẩu vẫn được giữ. Thiết lập ký riêng hiện tại đọc `android/keystore.properties`; file `release-signing.properties` từ cấu hình cũ không được dùng.
 
 ## 2. Cài dependencies nếu cần
 
@@ -29,7 +29,7 @@ Máy vẫn cần Node/JDK/Android SDK như khi build app bằng Android Studio. 
 
 ```powershell
 cd E:\radar\mobile_app\FallDetectApp\android
-.\gradlew.bat :app:assembleRelease "-PreactNativeArchitectures=arm64-v8a,x86_64"
+.\gradlew.bat :app:assembleRelease "-PFALLDETECT_DEMO_APK=true" "-PreactNativeArchitectures=arm64-v8a,x86_64"
 ```
 
 - Không cần tạo keystore mới, khai báo mật khẩu hoặc thiết lập GitHub Secrets cho bản này.
@@ -38,7 +38,7 @@ cd E:\radar\mobile_app\FallDetectApp\android
 - Hai ABI trên phục vụ điện thoại ARM64 và máy ảo x86_64. Nếu chỉ dùng điện thoại ARM64, có thể đổi thành `-PreactNativeArchitectures=arm64-v8a` để build nhanh hơn và APK nhỏ hơn.
 - Máy ARM 32-bit cần ABI phù hợp và dependencies hỗ trợ. Lựa chọn hai ABI trên không có nghĩa cài được trên mọi điện thoại Android.
 
-`assembleRelease` là biến thể đóng gói có JavaScript đi kèm. Trong cấu hình demo hiện tại, biến thể này được ký bằng debug keystore có sẵn; tên thư mục release không có nghĩa đã dùng khóa phát hành riêng.
+`assembleRelease` là biến thể đóng gói có JavaScript đi kèm. Với cờ demo, biến thể này được ký bằng debug keystore có sẵn; bỏ cờ demo thì dùng cấu hình khóa riêng.
 
 ## 4. Lấy APK
 
@@ -77,7 +77,7 @@ Nếu gặp lại `Filename longer than 260 characters`, ưu tiên đường d�
 ```powershell
 subst R: E:\radar\mobile_app\FallDetectApp
 Set-Location R:\android
-.\gradlew.bat :app:assembleRelease "-PreactNativeArchitectures=arm64-v8a,x86_64"
+.\gradlew.bat :app:assembleRelease "-PFALLDETECT_DEMO_APK=true" "-PreactNativeArchitectures=arm64-v8a,x86_64"
 ```
 
 Khi đó lấy APK qua `R:\android\app\build\outputs\apk\release`. Giữ đường dẫn build nhất quán. Nếu cache native vẫn chứa đường dẫn cũ, dừng Gradle, xác nhận đúng thư mục và chỉ làm sạch cache sinh ra `.cxx`/`build`; không xóa source hoặc file khóa.
@@ -88,4 +88,4 @@ APK chạy độc lập với máy phát triển nhưng vẫn cần Internet đ�
 
 Khóa debug chỉ dùng cho bản thử nghiệm. Khi chuyển sang phát hành lâu dài, chuẩn bị khóa riêng và kế hoạch chuyển từ bản demo sang bản phát hành. Không tạo lại khóa riêng sau mỗi lần cập nhật.
 
-Môi trường cloud này chưa build APK Android vì thiếu Android SDK. Cấu hình đã được đối chiếu với trạng thái trước thay đổi ký riêng; file APK thực tế được tạo trên máy Android Studio của bạn bằng lệnh ở phần 3.
+Môi trường cloud này chưa build APK Android vì thiếu Android SDK. File APK thực tế được tạo trên máy Android Studio của bạn bằng lệnh ở phần 3. Trên Windows, staging native nay dùng root ngắn ngoài project như mô tả trong tài liệu lỗi đường dẫn.
