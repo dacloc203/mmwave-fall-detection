@@ -1,7 +1,6 @@
 trial_id,window_ids,note
-fall_sitting_side_002,3;4;5,
-fall_standing_side_004,2;3;4;5,
-fall_sitting_side_007,2;3;4;5,
-fall_sitting_side_005,2;3;4;5,
-fall_standing_side_005,2;3;4;5,
-fall_standing_side_006,2;3;4;5,
+fall_sitting_side_003,0,
+fall_standing_backward_006,3;4;5,
+fall_standing_side_006,3;4;5,
+fall_standing_side_007,0,
+fall_standing_side_008,4;5,

@@ -349,8 +349,10 @@ def checkpoint_path(out_name: str, name: str, seed: int, fold: int) -> Path:
 
 def load_fold_model(out_name: str, name: str, seed: int, fold: int):
     """Model fold trên CPU để notebook Grad-CAM dùng được cả trên PC CUDA, cùng thông tin checkpoint."""
-    ckpt = torch.load(checkpoint_path(out_name, name, seed, fold), map_location="cpu", weights_only=False)
-    model = build_model().cpu()
+    ckpt = torch.load(checkpoint_path(out_name, name, seed, fold), map_location="cpu", weights_only=True)
+    # Checkpoint đã có toàn bộ trọng số; không tải lại ImageNet khi chỉ review.
+    model = mobilenet_v2(weights=None)
+    model.classifier[1] = nn.Linear(model.classifier[1].in_features, 2)
     model.load_state_dict(ckpt["model_state_dict"])
     return model.eval(), ckpt
 
