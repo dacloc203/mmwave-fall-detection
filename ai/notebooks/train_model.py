@@ -2,7 +2,7 @@
 Huấn luyện MobileNetV2 phát hiện ngã (fall / non-fall) trên spectrogram micro-Doppler.
 
 Hai cấu hình (cùng cách chọn window: fall = chỉ window chứa cú ngã, non-fall = mọi window; xem window_selection.py):
-  baseline    : MobileNetV2 pretrained (ImageNet), fine-tune 4 block cuối, không tăng cường dữ liệu
+  baseline    : MobileNetV2 pretrained (ImageNet), fine-tune 2 module cuối, không tăng cường dữ liệu
   radar_specaug : như trên + RadarSpecAugment (She, Lou, Ye, IEEE Sensors Letters 2021): frequency disturbance + frequency shift
 
 Đánh giá: 5-fold cross-validation theo trial (StratifiedGroupKFold, phân tầng theo loại hoạt động),
@@ -62,7 +62,7 @@ CONFIG = {
     "batch_size": 32,
     "lr": 1e-4,
     "weight_decay": 1e-4,
-    "unfreeze_last": 4,     # số block cuối của MobileNetV2 được fine-tune
+    "unfreeze_last": 2,     # số module cuối của MobileNetV2 được fine-tune
     "val_fraction": 0.2,    # tỉ lệ trial train dùng làm validation
 }
 EXPERIMENTS = {"baseline": None, "radar_specaug": "radar_specaug"}   # cấu hình -> augmentation (AUGMENTATIONS)
