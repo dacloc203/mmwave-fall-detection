@@ -171,12 +171,12 @@ def validateApkSigning = tasks.register("validateApkSigning") {
         if (!demoApk) {
             def missing = signingValues.findAll { name, value -> !value }.keySet()
             if (!missing.isEmpty()) {
-                throw new GradleException("Missing release signing settings: ${missing.join(', ')}. " +
+                throw new IllegalStateException("Missing release signing settings: ${missing.join(', ')}. " +
                     "Use android/keystore.properties; see docs/windows-apk-build.md. " +
                     "For an explicit demo build use -PFALLDETECT_DEMO_APK=true.")
             }
             if (!file(signingValues.MYAPP_UPLOAD_STORE_FILE).isFile()) {
-                throw new GradleException("Release keystore is missing from the configured path. " +
+                throw new IllegalStateException("Release keystore is missing from the configured path. " +
                     "Keep your existing key; do not create a replacement just to resolve a build-path error.")
             }
         }
