@@ -1,6 +1,6 @@
 import Paho from 'paho-mqtt';
 import { store, ingestLogs } from '../store/store';
-import { setFallAlert, addLog, setSystemPower, setRadarConnection, setBrokerConnection, invalidateDeviceState, setDeviceOnline, setNetworkType, setRequestedNetwork } from '../store/systemSlice';
+import { addLog, setSystemPower, setRadarConnection, setBrokerConnection, invalidateDeviceState, setDeviceOnline, setNetworkType, setRequestedNetwork } from '../store/systemSlice';
 
 import { availabilityMessage, eventToLog, parseDeviceEvent } from './events';
 import { usesServerHistory } from '../config/historyApi';
@@ -8,7 +8,8 @@ import { scheduleHistorySync, cancelScheduledHistorySync } from './historySync';
 import { NetworkType, parseNetwork, networkLabel } from './network';
 import { formatLogTime } from './logOrder';
 import { monotonicTime } from './clock';
-import { displayAlertNotification } from './notifications';
+import { ALERT_STATE_TOPIC, ALERT_REMINDER_TOPIC } from './alertProtocol';
+import { receiveFallAlertState, receiveLegacyFall, prepareFallAcknowledgement, flushPendingFallAcknowledgements } from './fallAlerts';
 // THAY BẰNG IP PUBLIC MÁY CHỦ AWS CỦA BẠN (Ví dụ: '13.229.15.xx')
 const MQTT_BROKER = '15.134.228.181'; 
 const MQTT_PORT = 9001; // Dùng port WebSockets
@@ -24,12 +25,8 @@ function subscribeToState() {
   store.dispatch(invalidateDeviceState());
   client.subscribe('system/#', { qos: 1 });
   client.subscribe('radar/#', { qos: 1 });
+  void retryFallAcknowledgements();
 }
-
-const triggerFallNotification = () => displayAlertNotification({
-  title: '⚠️ PHÁT HIỆN TÉ NGÃ!',
-  body: 'Hệ thống radar XM125 vừa ghi nhận sự cố bất thường.',
-});
 
 export const connectMQTT = () => {
   desiredConnection = true;
@@ -63,7 +60,17 @@ export const connectMQTT = () => {
     console.log(`Nhận tín hiệu [${topic}]: ${payload}`);
 
     // Xử lý các kịch bản từ phần cứng gửi lên
-    if (topic === 'system/events') {
+    if (topic === ALERT_STATE_TOPIC || topic === ALERT_REMINDER_TOPIC) {
+      if (topic === ALERT_REMINDER_TOPIC && message.retained) return;
+      try {
+        return receiveFallAlertState(JSON.parse(payload), topic === ALERT_REMINDER_TOPIC)
+          .then(() => retryFallAcknowledgements())
+          .catch(error => console.warn('Không thể cập nhật cảnh báo:', error));
+      } catch (error) {
+        console.warn('Bản tin cảnh báo không hợp lệ:', error);
+      }
+    }
+    else if (topic === 'system/events') {
       // Retained state is not an event; never replay an old alert on subscribe.
       if (message.retained) return;
       try {
@@ -142,18 +149,14 @@ export const connectMQTT = () => {
       }
     }
     else if (topic === 'radar/fall_alert' && payload === '1' && !message.retained) {
-      store.dispatch(setFallAlert(true));
       if (usesServerHistory()) scheduleHistorySync();
-      store.dispatch(addLog({
-        id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
-        time: new Date().toLocaleString('vi-VN'),
-        message: 'Phát hiện sự cố té ngã!',
-        type: 'danger',
-        source: 'mqtt',
-      }));
-      
-      // GỌI HÀM THÔNG BÁO TẠI ĐÂY (Nằm gọn bên trong khối điều kiện này)
-      triggerFallNotification().catch(error => console.warn('Không thể hiển thị thông báo:', error));
+      return receiveLegacyFall().then(legacy => {
+        if (legacy) store.dispatch(addLog({
+          id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
+          time: new Date().toLocaleString('vi-VN'),
+          message: 'Phát hiện sự cố té ngã!', type: 'danger', source: 'mqtt',
+        }));
+      }).catch(error => console.warn('Không thể lưu/hiển thị cảnh báo:', error));
     }
   };
   try {
@@ -183,11 +186,13 @@ export const disconnectMQTT = () => {
 };
 
 // Hàm hỗ trợ gửi lệnh điều khiển từ App xuống Mạch
-export const publishMessage = (topic: string, message: string) => {
+export const publishMessage = (topic: string, message: string, qos: 0 | 1 = 0) => {
   if (!client.isConnected()) return false;
   try {
     const mqttMessage = new Paho.Message(message);
     mqttMessage.destinationName = topic;
+    mqttMessage.qos = qos;
+    mqttMessage.retained = false;
     client.send(mqttMessage);
     return true;
   } catch (error) {
@@ -195,6 +200,17 @@ export const publishMessage = (topic: string, message: string) => {
     return false;
   }
 };
+
+export async function retryFallAcknowledgements() {
+  try { await flushPendingFallAcknowledgements(publishMessage); }
+  catch (error) { console.warn('Chưa gửi được xác nhận cảnh báo:', error); }
+}
+
+export async function acknowledgeFallAlert() {
+  const legacy = await prepareFallAcknowledgement();
+  if (legacy) publishMessage('app/control/alert', 'dismiss');
+  await retryFallAcknowledgements();
+}
 
 export function requestNetworkChange(network: NetworkType): boolean {
   const state = store.getState().system;

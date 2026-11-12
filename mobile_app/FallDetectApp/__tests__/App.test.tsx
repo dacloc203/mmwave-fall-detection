@@ -18,6 +18,9 @@ jest.mock('@react-native-firebase/messaging', () => ({
   getMessaging: jest.fn(() => ({ app: { name: '[DEFAULT]' } })),
   subscribeToTopic: jest.fn(() => Promise.resolve()),
   unsubscribeFromTopic: jest.fn(() => Promise.resolve()),
+  onMessage: jest.fn(() => jest.fn()),
+  onNotificationOpenedApp: jest.fn(() => jest.fn()),
+  getInitialNotification: jest.fn(async () => null),
 }));
 
 jest.mock('../src/services/mqttService', () => ({
@@ -25,6 +28,8 @@ jest.mock('../src/services/mqttService', () => ({
   disconnectMQTT: jest.fn(),
   publishMessage: jest.fn(),
   requestNetworkChange: jest.fn(() => true),
+  acknowledgeFallAlert: jest.fn(async () => {}),
+  retryFallAcknowledgements: jest.fn(async () => {}),
 }));
 
 test.each([false, true])('renders the dashboard and starts MQTT when FCM subscription fails=%s', async fails => {
@@ -49,7 +54,7 @@ test.each([false, true])('renders the dashboard and starts MQTT when FCM subscri
     expect(renderer!.root.findAllByProps({ children: 'CHƯA XÁC NHẬN' }).length).toBeGreaterThan(0);
     expect(renderer!.root.findByProps({ title: 'Nguồn Hệ thống' }).props.onPress).toBeUndefined();
     expect(connectMQTT).toHaveBeenCalledTimes(1);
-    expect(getMessaging).toHaveBeenCalledTimes(1);
+    expect(getMessaging).toHaveBeenCalled();
     expect(subscribeToTopic).toHaveBeenCalledWith(
       jest.mocked(getMessaging).mock.results[0].value,
       'fall_alerts',

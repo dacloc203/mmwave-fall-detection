@@ -2,7 +2,7 @@ import { ingestLogs } from '../store/store';
 import { eventToLog, parseDeviceEvent } from './events';
 import { usesServerHistory } from '../config/historyApi';
 
-interface RemoteAlert {
+export interface RemoteAlert {
   messageId?: string;
   sentTime?: number;
   data?: Record<string, unknown>;

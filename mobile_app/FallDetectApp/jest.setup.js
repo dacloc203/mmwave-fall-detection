@@ -6,6 +6,9 @@ jest.mock('@react-native-firebase/messaging', () => ({
   subscribeToTopic: jest.fn(async () => {}),
   unsubscribeFromTopic: jest.fn(async () => {}),
   setBackgroundMessageHandler: jest.fn(),
+  onMessage: jest.fn(() => jest.fn()),
+  onNotificationOpenedApp: jest.fn(() => jest.fn()),
+  getInitialNotification: jest.fn(async () => null),
 }));
 
 // Unit tests must never call the configured production EC2 API.
@@ -26,9 +29,11 @@ jest.mock('react-native-reanimated', () => require('react-native-reanimated/mock
 jest.mock('react-native-safe-area-context', () =>
   require('react-native-safe-area-context/jest/mock').default,
 );
-jest.mock('@notifee/react-native', () =>
-  require('@notifee/react-native/jest-mock'),
-);
+jest.mock('@notifee/react-native', () => {
+  const mock = require('@notifee/react-native/jest-mock');
+  mock.getInitialNotification = jest.fn(async () => null);
+  return mock;
+});
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock'),

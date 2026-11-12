@@ -1,0 +1,18 @@
+# Example for EC2 Ubuntu. Adjust User and paths to the actual deployment.
+[Unit]
+Description=MQTT fall alerts and recurring Firebase push
+Wants=network-online.target
+After=network-online.target mosquitto.service
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/fall-alerts
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/ubuntu/fall-alerts/.venv/bin/python /home/ubuntu/fall-alerts/ec2_fall_alert_bridge.py --database /home/ubuntu/fall-alerts/fall_alerts.db --firebase-key /home/ubuntu/fall-alerts/firebase_key.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

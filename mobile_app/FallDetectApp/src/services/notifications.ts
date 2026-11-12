@@ -33,17 +33,18 @@ export function syncNotificationSubscription(requestPermission = false): Promise
   return operation;
 }
 
-export async function displayAlertNotification(text: { title: string; body: string }, id?: string): Promise<boolean> {
+export async function displayAlertNotification(text: { title: string; body: string }, id?: string, data?: Record<string, string>): Promise<boolean> {
   // Read disk on every delivery: the background/headless runtime must honor
   // the saved choice even before Redux or the application UI is hydrated.
   if (!(await readAppSettings()).notificationsEnabled) return false;
   const channelId = await ensureAlertChannel();
   if (!(await readAppSettings()).notificationsEnabled) return false;
   await notifee.displayNotification({
-    ...text, ...(id ? { id } : {}),
+    ...text, ...(id ? { id } : {}), ...(data ? { data } : {}),
     android: {
       channelId, importance: AndroidImportance.HIGH, color: '#E74C3C',
       pressAction: { id: 'default' },
+      ...(data ? { autoCancel: false, onlyAlertOnce: false } : {}),
     },
     ios: { sound: 'default' },
   });

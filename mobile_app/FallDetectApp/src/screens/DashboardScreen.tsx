@@ -3,22 +3,19 @@ import { View, ScrollView, StyleSheet, Text, Image, Modal, TouchableOpacity, Tou
 import { BlurView } from '@react-native-community/blur'; 
 import Icon from 'react-native-vector-icons/Ionicons'; 
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useSelector, useDispatch } from 'react-redux';
+import { useSelector } from 'react-redux';
 import { RootState } from '../store/store';
-import { setFallAlert } from '../store/systemSlice';
 import { publishMessage, requestNetworkChange } from '../services/mqttService';
 import type { NetworkType } from '../services/network';
 
 import StatusPanel from '../components/StatusPanel';
 import GlassCard from '../components/GlassCard';
-import AlertModal from '../components/AlertModal';
 import { AppColors } from '../theme/colors';
 import { useAppTheme, useThemeStyles } from '../theme/useAppTheme';
 
 export default function DashboardScreen() {
   const { colors, dark } = useAppTheme();
   const styles = useThemeStyles(createStyles);
-  const dispatch = useDispatch();
   
   // Lấy trạng thái thực tế từ Redux Store (cập nhật tự động qua MQTT)
   const { isSystemOn, radarConnected, hasFallen, brokerConnected, deviceOnline, networkType, requestedNetwork } = useSelector((state: RootState) => state.system);
@@ -44,11 +41,6 @@ export default function DashboardScreen() {
     setNetworkModalVisible(false);
   };
 
-  // Tắt cảnh báo té ngã trên App và gửi lệnh tắt còi báo động xuống Pi (nếu có)
-  const handleDismissAlert = () => {
-    dispatch(setFallAlert(false));
-    publishMessage('app/control/alert', 'dismiss'); 
-  };
 
   return (
     <View style={styles.background}>
@@ -186,7 +178,6 @@ export default function DashboardScreen() {
       </Modal>
 
       {/* Modal cảnh báo nhận state từ Redux và có hàm tắt alert */}
-      <AlertModal visible={hasFallen} onAcknowledge={handleDismissAlert} />
     </View>
   );
 }

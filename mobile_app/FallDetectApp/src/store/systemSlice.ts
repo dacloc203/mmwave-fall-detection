@@ -22,6 +22,7 @@ const initialState = {
   networkType: null as NetworkType | null,
   requestedNetwork: null as NetworkType | null,
   hasFallen: false,
+  pendingAlertAcknowledgement: false,
   brokerConnected: false,
   historyLoaded: false,
   historyError: false,
@@ -80,6 +81,10 @@ const systemSlice = createSlice({
     setFallAlert: (state, action: PayloadAction<boolean>) => {
       state.hasFallen = action.payload;
     },
+    setAlertStatus: (state, action: PayloadAction<{ active: boolean; pendingAcknowledgement: boolean }>) => {
+      state.hasFallen = action.payload.active;
+      state.pendingAlertAcknowledgement = action.payload.pendingAcknowledgement;
+    },
     addLog: {
       reducer: (state, action: PayloadAction<LogItem>) => {
         if (!state.hiddenLogIds.includes(action.payload.id) && !state.logs.some(log => log.id === action.payload.id)) {
@@ -129,7 +134,7 @@ const systemSlice = createSlice({
 });
 
 export const {
-  setSystemPower, setRadarConnection, setFallAlert, addLog, clearLogs,
+  setSystemPower, setRadarConnection, setFallAlert, setAlertStatus, addLog, clearLogs,
   deleteLogs, setBrokerConnection, invalidateDeviceState, restoreLogs, upsertLogs, setHistoryError, setDeviceOnline, setServerSync,
   setNetworkType, setRequestedNetwork, completeHistorySync, setSkippedHistoryRows,
 } = systemSlice.actions;

@@ -14,14 +14,18 @@ import { store, initializeHistory, initializeAppSettings, RootState } from './sr
 import { useSelector } from 'react-redux';
 import { useAppTheme } from './src/theme/useAppTheme';
 import { syncNotificationSubscription } from './src/services/notifications';
+import { listenForAlertNotifications } from './src/services/remoteAlerts';
+import { restoreFallAlert } from './src/services/fallAlerts';
+import ActiveFallAlert from './src/components/ActiveFallAlert';
 
 // 2. Import dịch vụ kết nối MQTT
-import { connectMQTT, disconnectMQTT } from './src/services/mqttService';
+import { connectMQTT, disconnectMQTT, retryFallAcknowledgements } from './src/services/mqttService';
 
 export default function App() {
   
   // 3. Khởi tạo kết nối MQTT chạy ngầm ngay khi App vừa mở
   useEffect(() => {
+    const stopAlertListeners = listenForAlertNotifications();
     void initializeAppSettings().then(() => syncNotificationSubscription(true)).catch(() => {
       console.warn('Chưa cập nhật được đăng ký thông báo; sẽ thử lại khi mở ứng dụng.');
     });
@@ -35,12 +39,13 @@ export default function App() {
       cancelScheduledHistorySync();
     };
     const synchronize = () => {
+      void restoreFallAlert().catch(error => console.warn('Không thể khôi phục cảnh báo:', error));
       void initializeHistory(store, true).then(() => {
         if (mounted && active) {
           connectMQTT();
           void syncHistory();
           if (!polling && historyApiConfig.baseUrl && historyApiConfig.deviceId) {
-            polling = setInterval(() => { void syncHistory(); }, 15000);
+            polling = setInterval(() => { void syncHistory(); void retryFallAcknowledgements(); }, 15000);
           }
         }
       });
@@ -58,6 +63,7 @@ export default function App() {
       mounted = false;
       stopPolling();
       subscription.remove();
+      stopAlertListeners();
       disconnectMQTT();
     };
   }, []);
@@ -80,7 +86,7 @@ function ThemedNavigation() {
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <StatusBar barStyle={theme.dark ? 'light-content' : 'dark-content'} />
-      {loaded ? <NavigationContainer theme={theme.navigation}><AppNavigator /></NavigationContainer> :
+      {loaded ? <><NavigationContainer theme={theme.navigation}><AppNavigator /></NavigationContainer><ActiveFallAlert /></> :
         <ActivityIndicator accessibilityLabel="Đang tải cài đặt" style={{ flex: 1 }} color={theme.colors.success} />}
     </View>
   );
