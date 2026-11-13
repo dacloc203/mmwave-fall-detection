@@ -2,7 +2,7 @@
 Huấn luyện MobileNetV2 phát hiện ngã (fall / non-fall) trên spectrogram micro-Doppler.
 
 Hai cấu hình (cùng cách chọn window: fall = chỉ window chứa cú ngã, non-fall = mọi window; xem window_selection.py):
-  baseline    : MobileNetV2 pretrained (ImageNet), fine-tune 2 module cuối, không tăng cường dữ liệu
+  baseline    : MobileNetV2 pretrained (ImageNet), mặc định fine-tune 1 module cuối + classifier, không tăng cường dữ liệu
   radar_specaug : như trên + RadarSpecAugment (She, Lou, Ye, IEEE Sensors Letters 2021): frequency disturbance + frequency shift
 
 Đánh giá: 5-fold cross-validation theo trial (StratifiedGroupKFold, phân tầng theo loại hoạt động),
@@ -16,10 +16,10 @@ Model từng fold: ai/outputs/checkpoints/<out-name>/<cấu hình>[_s<seed>]_fol
 Model cuối  : ai/outputs/checkpoints/mobilenet_v2_<tên cấu hình bỏ "_specaug">.pt (radar_specaug -> mobilenet_v2_radar.pt)
 
 Chạy (trong thư mục ai/notebooks):
-  python train_model.py --split loso --out-name loso
+  python train_model.py --split loso --split-file ../outputs/logs/loso_p5/split.csv --unfreeze-last 1 --out-name loso_p5_u1
                                                  # LOSO cả 2 cấu hình, chạy 1 lần; cấu hình đã xong thì bỏ qua -> chạy lại được sau khi bị ngắt (--overwrite để chạy lại)
-  python train_model.py --split loso --out-name loso --seeds 0 1 2   # nhiều seed để đo nhiễu (file có hậu tố _s<seed>)
-  python train_model.py --split loso --out-name loso --experiments radar_specaug   # chỉ 1 cấu hình
+  python train_model.py --split loso --unfreeze-last 1 --out-name loso_p5_u1 --seeds 0 1 2   # nhiều seed để đo nhiễu (file có hậu tố _s<seed>)
+  python train_model.py --split loso --unfreeze-last 1 --out-name loso_p5_u1 --experiments radar_specaug   # chỉ 1 cấu hình
   python train_model.py --final radar_specaug    # huấn luyện model cuối trên toàn bộ dữ liệu
 Notebook review_model.ipynb import file này để dùng lại dataset / augmentation / hàm đánh giá, không huấn luyện lại.
 """
@@ -29,6 +29,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 import argparse
 import copy
+from hashlib import sha256
 import json
 import time
 from pathlib import Path
@@ -62,7 +63,7 @@ CONFIG = {
     "batch_size": 32,
     "lr": 1e-4,
     "weight_decay": 1e-4,
-    "unfreeze_last": 2,     # số module cuối của MobileNetV2 được fine-tune
+    "unfreeze_last": 1,     # số module cuối trong features được fine-tune; classifier luôn được train
     "val_fraction": 0.2,    # tỉ lệ trial train dùng làm validation
 }
 EXPERIMENTS = {"baseline": None, "radar_specaug": "radar_specaug"}   # cấu hình -> augmentation (AUGMENTATIONS)
@@ -265,10 +266,43 @@ def build_split(trials: pd.DataFrame, selected: pd.DataFrame, mode: str = "cv",
     return split
 
 
+def load_saved_split(path: Path, trials: pd.DataFrame, selected: pd.DataFrame, mode: str) -> pd.DataFrame:
+    """Tái sử dụng đúng trial/role cũ, kiểm tra tính đầy đủ và tách người của LOSO."""
+    saved = pd.read_csv(path)
+    required = {"fold", "role", "trial_id"}
+    if not required.issubset(saved.columns):
+        raise ValueError(f"Split thiếu cột: {sorted(required - set(saved.columns))}")
+    if saved.empty or saved[list(required)].isna().any().any():
+        raise ValueError("Split rỗng hoặc chứa fold/role/trial_id bị thiếu")
+    # Metadata luôn lấy từ dataset hiện tại; chỉ tái sử dụng phân chia trial.
+    n_selected = selected.groupby("trial_id").size().rename("n_selected_windows")
+    info = trials[["trial_id", "person_id", "label", "activity_type"]].merge(n_selected, on="trial_id", how="left")
+    info["n_selected_windows"] = info["n_selected_windows"].fillna(0).astype(int)
+    expected = set(trials["trial_id"])
+    for fold, group in saved.groupby("fold"):
+        if (set(group["trial_id"]) != expected or group["trial_id"].duplicated().any()
+                or set(group["role"]) != {"train", "val", "test"}):
+            raise ValueError(f"Split fold {fold} thiếu/thừa trial, lặp trial hoặc sai role")
+        if mode == "loso":
+            test_ids = group.loc[group["role"] == "test", "trial_id"]
+            test_people = trials.loc[trials["trial_id"].isin(test_ids), "person_id"].unique()
+            if len(test_people) != 1 or set(test_ids) != set(trials.loc[
+                    trials["person_id"] == test_people[0], "trial_id"]):
+                raise ValueError(f"Split fold {fold} không giữ riêng toàn bộ một người cho test LOSO")
+    test_counts = saved.loc[saved["role"] == "test", "trial_id"].value_counts()
+    if set(test_counts.index) != expected or not test_counts.eq(1).all():
+        raise ValueError("Mỗi trial phải xuất hiện trong test đúng một lần qua các fold")
+    return saved[["fold", "role", "trial_id"]].merge(info, on="trial_id", validate="many_to_one")
+
+
 # ---------------------------------------------------------------
 # Model và huấn luyện
 # ---------------------------------------------------------------
-def build_model(unfreeze_last: int = CONFIG["unfreeze_last"]) -> nn.Module:
+def build_model(unfreeze_last: int = None) -> nn.Module:
+    # Đọc CONFIG lúc gọi để nhận đúng giá trị --unfreeze-last từ CLI.
+    unfreeze_last = CONFIG["unfreeze_last"] if unfreeze_last is None else unfreeze_last
+    if not 1 <= unfreeze_last <= 19:
+        raise ValueError("unfreeze_last phải từ 1 đến 19 module của MobileNetV2.features")
     model = mobilenet_v2(weights=MobileNet_V2_Weights.DEFAULT)
     for p in model.features.parameters():
         p.requires_grad = False
@@ -311,6 +345,10 @@ def train_one_fold(train_df, val_df, augmentation: str = None, log_prefix: str =
     train_loader = DataLoader(SpectrogramDataset(train_df, augmentation), batch_size=CONFIG["batch_size"], shuffle=True)
     val_loader = DataLoader(SpectrogramDataset(val_df), batch_size=CONFIG["batch_size"])
     model = build_model()
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    total = sum(p.numel() for p in model.parameters())
+    print(f"{log_prefix}Fine-tune {CONFIG['unfreeze_last']} module cuối + classifier | "
+          f"tham số cập nhật: {trainable:,}/{total:,}", flush=True)
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.AdamW((p for p in model.parameters() if p.requires_grad),
                                   lr=CONFIG["lr"], weight_decay=CONFIG["weight_decay"])
@@ -497,6 +535,11 @@ def train_final(name: str, threshold: float = 0.3, consecutive: int = 3) -> Path
     path = CHECKPOINT_DIR / f"mobilenet_v2_{name.replace('_specaug', '')}.pt"
     torch.save({"model_state_dict": model.state_dict(), "config": CONFIG, "experiment": name,
                 "best_epoch": best_epoch, "threshold": threshold, "consecutive": consecutive,
+                "trials": {"train": fit_trials, "val": val_trials},
+                "source_dataset": {"processed": str(PROCESSED_DIR), "metadata_sha256": {
+                    filename: sha256((PROCESSED_DIR / filename).read_bytes()).hexdigest()
+                    for filename in ("windows.csv", "trials.csv", "dataset.json")
+                    if (PROCESSED_DIR / filename).is_file()}},
                 "input": "224x224 xám -> 3 kênh, chuẩn hóa ImageNet; spectrogram min-max từng window"}, path)
     return path
 
@@ -509,6 +552,9 @@ def main():
     parser.add_argument("--experiments", nargs="+", default=DEFAULT_EXPERIMENTS, choices=list(EXPERIMENTS))
     parser.add_argument("--epochs", type=int, default=CONFIG["epochs"])
     parser.add_argument("--patience", type=int, default=CONFIG["patience"])
+    parser.add_argument("--unfreeze-last", type=int, choices=range(1, 20), default=CONFIG["unfreeze_last"],
+                        help="Số module cuối trong features được fine-tune (mặc định 1: Conv 1x1 + BN + ReLU6); "
+                             "classifier luôn được train. Dùng --out-name mới khi đổi cấu hình.")
     parser.add_argument("--out-name", default="cv_specaug",
                         help="Thư mục kết quả trong outputs/logs/ (model từng fold: outputs/checkpoints/<out-name>/)")
     parser.add_argument("--seeds", nargs="+", type=int, default=None,
@@ -518,6 +564,8 @@ def main():
                         help="Chạy lại cả (cấu hình, seed) đã có kết quả (mặc định: bỏ qua)")
     parser.add_argument("--split", choices=("cv", "loso"), default="cv",
                         help="cv = 5-fold theo trial; loso = leave-one-person-out (mỗi fold test 1 người)")
+    parser.add_argument("--split-file", type=Path, default=None,
+                        help="Dùng lại split.csv cũ để so sánh cùng train/val/test; phải khớp dataset và --split")
     parser.add_argument("--split-only", action="store_true",
                         help="Chỉ ghi split.csv (bảng chia train/val/test) rồi thoát, không huấn luyện")
     parser.add_argument("--final", choices=list(EXPERIMENTS), default=None,
@@ -525,6 +573,8 @@ def main():
     parser.add_argument("--processed", type=Path, default=None,
                         help="Thư mục dataset (mặc định ai/data/processed, bước trượt 1 s)")
     args = parser.parse_args()
+    if args.final and args.split_file:
+        parser.error("--split-file chỉ dùng cho CV/LOSO, không dùng cùng --final")
     if args.device == "cuda" and not torch.cuda.is_available():
         parser.error("Đã yêu cầu --device cuda nhưng PyTorch không nhận CUDA. Kiểm tra driver NVIDIA và cài bản PyTorch CUDA.")
     if args.device != "auto":
@@ -532,7 +582,7 @@ def main():
     if args.processed:
         global PROCESSED_DIR
         PROCESSED_DIR = args.processed.resolve()
-    CONFIG.update(epochs=args.epochs, patience=args.patience)
+    CONFIG.update(epochs=args.epochs, patience=args.patience, unfreeze_last=args.unfreeze_last)
     print(f"Thiết bị: {DEVICE} | dữ liệu: {PROCESSED_DIR} | cấu hình: {CONFIG}", flush=True)
     if DEVICE == "cuda":
         print(f"GPU: {torch.cuda.get_device_name(0)} | PyTorch: {torch.__version__} | CUDA: {torch.version.cuda}", flush=True)
@@ -544,7 +594,8 @@ def main():
     out_dir = LOGS_DIR / args.out_name
     out_dir.mkdir(parents=True, exist_ok=True)
     _, selected, trials = load_metadata()
-    split = build_split(trials, selected, args.split)
+    split = (load_saved_split(args.split_file, trials, selected, args.split) if args.split_file
+             else build_split(trials, selected, args.split))
     split.to_csv(out_dir / "split.csv", index=False)
     print(f"Chế độ chia: {args.split} | bảng chia: {out_dir / 'split.csv'}", flush=True)
     if args.split_only:
