@@ -20,6 +20,7 @@ Chạy (trong thư mục ai/notebooks):
                                                  # LOSO cả 2 cấu hình, chạy 1 lần; cấu hình đã xong thì bỏ qua -> chạy lại được sau khi bị ngắt (--overwrite để chạy lại)
   python train_model.py --split loso --unfreeze-last 1 --out-name loso_p5_u1 --seeds 0 1 2   # nhiều seed để đo nhiễu (file có hậu tố _s<seed>)
   python train_model.py --split loso --unfreeze-last 1 --out-name loso_p5_u1 --experiments radar_specaug   # chỉ 1 cấu hình
+  python train_model.py --split loso --split-file ../outputs/logs/loso_p5/split.csv --unfreeze-last 0 --out-name loso_p5_classifier --seeds 0 1 2   # chỉ train classifier
   python train_model.py --final radar_specaug    # huấn luyện model cuối trên toàn bộ dữ liệu
 Notebook review_model.ipynb import file này để dùng lại dataset / augmentation / hàm đánh giá, không huấn luyện lại.
 """
@@ -63,7 +64,7 @@ CONFIG = {
     "batch_size": 32,
     "lr": 1e-4,
     "weight_decay": 1e-4,
-    "unfreeze_last": 1,     # số module cuối trong features được fine-tune; classifier luôn được train
+    "unfreeze_last": 1,     # số module cuối trong features được fine-tune; 0 = chỉ train classifier
     "val_fraction": 0.2,    # tỉ lệ trial train dùng làm validation
 }
 EXPERIMENTS = {"baseline": None, "radar_specaug": "radar_specaug"}   # cấu hình -> augmentation (AUGMENTATIONS)
@@ -301,12 +302,14 @@ def load_saved_split(path: Path, trials: pd.DataFrame, selected: pd.DataFrame, m
 def build_model(unfreeze_last: int = None) -> nn.Module:
     # Đọc CONFIG lúc gọi để nhận đúng giá trị --unfreeze-last từ CLI.
     unfreeze_last = CONFIG["unfreeze_last"] if unfreeze_last is None else unfreeze_last
-    if not 1 <= unfreeze_last <= 19:
-        raise ValueError("unfreeze_last phải từ 1 đến 19 module của MobileNetV2.features")
+    if not 0 <= unfreeze_last <= 19:
+        raise ValueError("unfreeze_last phải từ 0 đến 19; 0 = chỉ train classifier")
     model = mobilenet_v2(weights=MobileNet_V2_Weights.DEFAULT)
     for p in model.features.parameters():
         p.requires_grad = False
-    for block in model.features[-unfreeze_last:]:
+    # [-0:] chọn toàn bộ features, nên phải xử lý riêng classifier-only.
+    trainable_blocks = model.features[-unfreeze_last:] if unfreeze_last else []
+    for block in trainable_blocks:
         for p in block.parameters():
             p.requires_grad = True
     model.classifier[1] = nn.Linear(model.classifier[1].in_features, 2)
@@ -324,6 +327,9 @@ def classification_metrics(labels, probs, threshold: float = 0.5) -> dict:
 def run_epoch(model, loader, criterion, optimizer=None):
     training = optimizer is not None
     model.train(training)
+    if training and not any(p.requires_grad for p in model.features.parameters()):
+        # Classifier-only: giữ cả running mean/variance của BatchNorm trong backbone.
+        model.features.eval()
     total_loss, labels, probs = 0.0, [], []
     for x, y in loader:
         x, y = x.to(DEVICE), y.to(DEVICE)
@@ -347,7 +353,9 @@ def train_one_fold(train_df, val_df, augmentation: str = None, log_prefix: str =
     model = build_model()
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total = sum(p.numel() for p in model.parameters())
-    print(f"{log_prefix}Fine-tune {CONFIG['unfreeze_last']} module cuối + classifier | "
+    training_mode = (f"Fine-tune {CONFIG['unfreeze_last']} module cuối + classifier"
+                     if CONFIG["unfreeze_last"] else "Chỉ train classifier (backbone cố định)")
+    print(f"{log_prefix}{training_mode} | "
           f"tham số cập nhật: {trainable:,}/{total:,}", flush=True)
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.AdamW((p for p in model.parameters() if p.requires_grad),
@@ -552,9 +560,10 @@ def main():
     parser.add_argument("--experiments", nargs="+", default=DEFAULT_EXPERIMENTS, choices=list(EXPERIMENTS))
     parser.add_argument("--epochs", type=int, default=CONFIG["epochs"])
     parser.add_argument("--patience", type=int, default=CONFIG["patience"])
-    parser.add_argument("--unfreeze-last", type=int, choices=range(1, 20), default=CONFIG["unfreeze_last"],
+    parser.add_argument("--unfreeze-last", type=int, choices=range(0, 20), default=CONFIG["unfreeze_last"],
                         help="Số module cuối trong features được fine-tune (mặc định 1: Conv 1x1 + BN + ReLU6); "
-                             "classifier luôn được train. Dùng --out-name mới khi đổi cấu hình.")
+                             "0 = chỉ train classifier, backbone và thống kê BN cố định. "
+                             "Dùng --out-name mới khi đổi cấu hình.")
     parser.add_argument("--out-name", default="cv_specaug",
                         help="Thư mục kết quả trong outputs/logs/ (model từng fold: outputs/checkpoints/<out-name>/)")
     parser.add_argument("--seeds", nargs="+", type=int, default=None,
