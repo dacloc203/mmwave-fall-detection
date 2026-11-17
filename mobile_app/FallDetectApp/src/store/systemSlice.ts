@@ -12,6 +12,10 @@ const initialState = {
   radarConnected: false,   // Mặc định không có tín hiệu
   hasFallen: false,        // Trạng thái té ngã
   brokerConnected: false,
+  deviceOnline: false,
+  simConfigured: false,
+  simRunning: false,
+  simStage: 'unconfigured',
   logs: [] as LogItem[],   // Mảng nhật ký trống
 };
 
@@ -19,6 +23,15 @@ const systemSlice = createSlice({
   name: 'system',
   initialState,
   reducers: {
+    setSimStatus: (state, action: PayloadAction<{ configured: boolean; running: boolean; stage: string }>) => {
+      state.simConfigured = action.payload.configured;
+      state.simRunning = action.payload.running;
+      state.simStage = action.payload.stage;
+    },
+    setDeviceOnline: (state, action: PayloadAction<boolean>) => {
+      state.deviceOnline = action.payload;
+      if (!action.payload) state.radarConnected = false;
+    },
     setBrokerConnection: (state, action: PayloadAction<boolean>) => {
       state.brokerConnected = action.payload;
     },
@@ -45,5 +58,5 @@ const systemSlice = createSlice({
   },
 });
 
-export const { setSystemPower, setRadarConnection, setFallAlert, addLog, clearLogs, deleteLogs, setBrokerConnection } = systemSlice.actions;
+export const { setSystemPower, setRadarConnection, setFallAlert, addLog, clearLogs, deleteLogs, setBrokerConnection, setDeviceOnline, setSimStatus } = systemSlice.actions;
 export default systemSlice.reducer;

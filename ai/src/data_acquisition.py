@@ -4,6 +4,7 @@ import csv
 import os
 import threading
 from datetime import datetime
+from recording_policy import FALL_RECORD_SEC, NONFALL_RECORD_SEC
 
 try:
     import winsound                                  # Windows
@@ -20,12 +21,10 @@ DATA_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "data", "raw")
 )
 
-RECORD_SEC = 12.0           # mọi trial: 12 s; dataset stride 1 s tạo 6 window dài 6.4 s
 COUNTDOWN_SEC = 3           # đếm ngược trước khi ghi để vào vị trí (không bị ghi vào dữ liệu)
 ACTION_CUE_SEC = 4.0        # bíp báo thực hiện động tác. person_1 thu với 4.5 s: động tác bắt đầu ~1.0 s và
                             # kết thúc ~3.4 s sau bíp (trung vị) -> bíp 4.0 s để động tác xong trước ~7.4 s,
                             # nhiều window chứa trọn hơn. Pipeline đọc action_cue_sec từng trial nên trộn được 2 mốc.
-CUE_ACTIVITIES_EXCLUDED = {"walking"}   # hoạt động liên tục: không cần bíp báo động tác
 
 # Âm báo (tần số Hz, thời lượng ms)
 START_BEEP = (1000, 120)    # x2, cách nhau 50 ms: bắt đầu ghi
@@ -38,7 +37,7 @@ FALL_TYPES = [
     ("sitting", "forward"), ("sitting", "side"),
 ]
 NONFALL_ACTIVITIES = [
-    "walking", "sitting_down", "standing_up", "picking_up", "lying_down",
+    "walking", "sitting_down", "standing_up", "picking_up", "lying_down", "mixed_adl",
 ]
 
 METADATA_FIELDS = [
@@ -215,13 +214,13 @@ def run_fall_trial(client, out_dir: str, person_id: str, csv_path: str):
 
     print(f"\n[{trial_id}] Tư thế {posture}, ngã hướng {direction}.")
     print(f"  Nhấn Enter -> đếm ngược {COUNTDOWN_SEC}s để vào vị trí -> 2 tiếng bíp ngắn = bắt đầu ghi.")
-    print(f"  Đứng/ngồi yên, NGÃ NGAY khi nghe bíp cao (giây {ACTION_CUE_SEC}). Bíp dài = kết thúc ({RECORD_SEC:.0f}s).")
+    print(f"  Đứng/ngồi yên, NGÃ NGAY khi nghe bíp cao (giây {ACTION_CUE_SEC}). Bíp dài = kết thúc ({FALL_RECORD_SEC:.0f}s).")
     input("  Nhấn Enter khi sẵn sàng...")
     countdown_and_start_beeps()
 
     record_start_iso = datetime.now().isoformat()
-    expected_frame_count = int(RECORD_SEC * 10)
-    frame_count = record_trial(client, RECORD_SEC, h5_path, action_cue_sec=ACTION_CUE_SEC)
+    expected_frame_count = int(FALL_RECORD_SEC * 10)
+    frame_count = record_trial(client, FALL_RECORD_SEC, h5_path, action_cue_sec=ACTION_CUE_SEC)
     print(f"  Xong trial. {frame_count} frame đã ghi.")
     note = input("  Ghi chú biến thể quan sát được (Enter nếu không có): ").strip()
 
@@ -233,7 +232,7 @@ def run_fall_trial(client, out_dir: str, person_id: str, csv_path: str):
         "direction": direction,
         "activity": "",
         "record_start_iso": record_start_iso,
-        "record_duration_sec": RECORD_SEC,
+        "record_duration_sec": FALL_RECORD_SEC,
         "h5_filename": h5_filename,
         "frame_count": frame_count,
         "expected_frame_count": expected_frame_count,
@@ -244,7 +243,6 @@ def run_fall_trial(client, out_dir: str, person_id: str, csv_path: str):
 
 def run_nonfall_trial(client, out_dir: str, person_id: str, csv_path: str):
     activity = choose_from_list(NONFALL_ACTIVITIES, "\n-- Chọn hoạt động non-fall --")
-    action_cue_sec = None if activity in CUE_ACTIVITIES_EXCLUDED else ACTION_CUE_SEC
 
     prefix = f"nonfall_{activity}"
     idx = next_trial_index(csv_path, prefix)
@@ -254,17 +252,16 @@ def run_nonfall_trial(client, out_dir: str, person_id: str, csv_path: str):
 
     print(f"\n[{trial_id}] Hoạt động: {activity}.")
     print(f"  Nhấn Enter -> đếm ngược {COUNTDOWN_SEC}s để vào vị trí -> 2 tiếng bíp ngắn = bắt đầu ghi.")
-    if action_cue_sec is None:
-        print(f"  Thực hiện liên tục suốt {RECORD_SEC:.0f}s. Bíp dài = kết thúc.")
-    else:
-        print(f"  Đứng/ngồi yên, THỰC HIỆN ngay khi nghe bíp cao (giây {action_cue_sec}). "
-              f"Bíp dài = kết thúc ({RECORD_SEC:.0f}s).")
+    print(f"  Thực hiện hoạt động và các chuyển tiếp tự nhiên trong {NONFALL_RECORD_SEC:.0f}s; "
+          "không có bíp giữa trial. Bíp dài = kết thúc.")
+    if activity == "mixed_adl":
+        print("  Kết hợp các hoạt động không ngã (đi, ngồi, đứng, nhặt đồ, nằm xuống); ghi chuỗi vào ghi chú.")
     input("  Nhấn Enter khi sẵn sàng...")
     countdown_and_start_beeps()
 
     record_start_iso = datetime.now().isoformat()
-    expected_frame_count = int(RECORD_SEC * 10)
-    frame_count = record_trial(client, RECORD_SEC, h5_path, action_cue_sec=action_cue_sec)
+    expected_frame_count = int(NONFALL_RECORD_SEC * 10)
+    frame_count = record_trial(client, NONFALL_RECORD_SEC, h5_path, action_cue_sec=None)
     print(f"  Xong trial. {frame_count} frame đã ghi.")
     note = input("  Ghi chú biến thể quan sát được (Enter nếu không có): ").strip()
 
@@ -276,11 +273,11 @@ def run_nonfall_trial(client, out_dir: str, person_id: str, csv_path: str):
         "direction": "",
         "activity": activity,
         "record_start_iso": record_start_iso,
-        "record_duration_sec": RECORD_SEC,
+        "record_duration_sec": NONFALL_RECORD_SEC,
         "h5_filename": h5_filename,
         "frame_count": frame_count,
         "expected_frame_count": expected_frame_count,
-        "action_cue_sec": "" if action_cue_sec is None else action_cue_sec,
+        "action_cue_sec": "",
         "note": note,
     })
 

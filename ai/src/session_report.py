@@ -1,5 +1,5 @@
 """
-Kiểm tra chất lượng một đợt thu (theo quy trình 12 s + bíp báo động tác), chạy ngay sau khi thu.
+Kiểm tra chất lượng một đợt thu: fall/trial cũ 12 s, non-fall mới liên tục 30 s.
 
 Thời điểm động tác dùng CÙNG tiêu chí với window_selection.py (Power Burst Curve, ngưỡng min + 3% (max - min)),
 nên "số window chứa động tác" và cờ "cần duyệt tay" ở đây khớp với bước chọn window.
@@ -11,8 +11,9 @@ Với mỗi trial:
   - peak_db: độ nổi của động tác (dB vượt nền nhiễu của từng bin vận tốc)
   - dominant_slice: lát khoảng cách có công suất chuyển động lớn nhất quanh đỉnh (đa dạng vị trí?)
   - neg_fraction: tỉ lệ công suất ở vận tốc âm quanh đỉnh (âm = tiến lại gần radar; đa dạng hướng?)
-  - windows_with_event: số window (6.4 s, bước 0.5 s) chứa trọn động tác
-Walking: tỉ lệ thời gian thấy chuyển động, tỉ lệ công suất theo lát khoảng cách.
+  - windows_with_event: số window 6.4 s chứa trọn động tác (bước 1 s cho trial cũ/fall)
+Non-fall 30 s: bước 3 s; phân tích liên tục, không tìm một sự kiện theo bíp.
+Walking/ADL liên tục: tỉ lệ thời gian thấy chuyển động, tỉ lệ công suất theo lát khoảng cách.
 Kèm cờ cảnh báo và ảnh tổng hợp mỗi loại hoạt động (outputs/figures/session_report/<person>/).
 Các ngưỡng cờ (PRE_CUE_RATIO_WARN, MIN_PEAK_DB, SEEN_DB, MIN_SEEN_FRACTION) là tự chọn, chỉ để
 nhắc người thu xem lại ảnh, không ảnh hưởng dữ liệu train.
@@ -37,6 +38,7 @@ import matplotlib.pyplot as plt
 from signal_processing import (load_iq_frames, remove_dc, fft_per_frame, velocity_axis,
                                N_FFT, FRAME_RATE, WINDOW_SIZE, STRIDE)
 from window_selection import power_burst_curve, detection_curve, select_event_windows, DC_HALF_WIDTH
+from recording_policy import is_long_nonfall, trial_duration_sec, trial_stride_frames
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 RAW_ROOT = PROJECT_DIR / "data" / "raw"
@@ -72,10 +74,10 @@ def excess_db(power_2d: np.ndarray) -> np.ndarray:
     return np.clip(db - np.median(db, axis=0, keepdims=True), 0, None)
 
 
-def analyse_event_trial(power, summed, ranges, cue_sec):
+def analyse_event_trial(power, summed, ranges, cue_sec, stride=STRIDE):
     n = len(summed)
     cue = int(round(cue_sec * FRAME_RATE))
-    starts = list(range(0, n - WINDOW_SIZE + 1, STRIDE))
+    starts = list(range(0, n - WINDOW_SIZE + 1, stride))
     curve, threshold = detection_curve(power_burst_curve(summed), cue, "pbc")
     _, reasons, info = select_event_windows(curve, threshold, starts, cue)
     peak = info["peak"]
@@ -101,7 +103,7 @@ def analyse_event_trial(power, summed, ranges, cue_sec):
     }
 
 
-def analyse_continuous_trial(power, summed, ranges):
+def analyse_continuous_trial(power, summed, ranges, stride=STRIDE):
     seen = excess_db(summed)[:, MOVING_BINS].max(axis=1) > SEEN_DB
     slice_power = power[:, MOVING_BINS, :].sum(axis=(0, 1))
     share = slice_power / (slice_power.sum() + 1e-9)
@@ -110,7 +112,7 @@ def analyse_continuous_trial(power, summed, ranges):
         "peak_db": np.percentile(excess_db(summed)[:, MOVING_BINS].max(axis=1), 90),
         "dominant_slice_m": ranges[int(np.argmax(share))],
         "slice_share": "/".join(f"{s:.2f}" for s in share),
-        "n_windows": len(range(0, len(summed) - WINDOW_SIZE + 1, STRIDE)),
+        "n_windows": len(range(0, len(summed) - WINDOW_SIZE + 1, stride)),
     }
 
 
@@ -119,7 +121,8 @@ def flags_for(row: dict) -> str:
     if row["frame_count"] < row["expected_frame_count"] * 0.95:
         flags.append("rớt frame")
     if row.get("continuous"):
-        if row["seen_fraction"] < MIN_SEEN_FRACTION:
+        # ADL hỗn hợp có thể nghỉ/ngồi yên; ngưỡng này chỉ có ý nghĩa với walking.
+        if row.get("activity_type") == "nonfall_walking" and row["seen_fraction"] < MIN_SEEN_FRACTION:
             flags.append("walking mất dấu nhiều")
         return ", ".join(flags)
     if row["pre_cue_ratio"] > PRE_CUE_RATIO_WARN:
@@ -149,7 +152,8 @@ def contact_sheet(trials: list, activity_type: str, out_path: Path):
             ax.axvline(peak, color="#eb6834", ls="--", lw=0.8)
         ax.set_title(trial_id.rsplit("_", 1)[1] + (f" ⚠ {flag}" if flag else ""), fontsize=7,
                      color="#d03b3b" if flag else "#0b0b0b")
-        ax.set_xticks([0, 4, 8, 12])
+        duration = len(summed) / FRAME_RATE
+        ax.set_xticks([0, 4, 8, 12] if duration < 13 else np.arange(0, duration + 0.01, 5))
         ax.set_yticks([-2, 0, 2])
         ax.tick_params(labelsize=6)
     fig.suptitle(f"{activity_type}  (chấm trắng = bíp, gạch cam = đỉnh động tác; thang 0-30 dB)", fontsize=9)
@@ -176,16 +180,22 @@ def main():
             print(f"[BỎ QUA] {r.trial_id}: không có {h5_path.name}")
             continue
         power, summed, ranges = load_trial(h5_path)
+        metadata = r._asdict()
+        stride = trial_stride_frames(metadata, len(summed), FRAME_RATE, STRIDE)
+        duration = trial_duration_sec(metadata, len(summed), FRAME_RATE)
         base = {"trial_id": r.trial_id, "activity_type": r.activity_type, "label": r.label,
                 "frame_count": r.frame_count, "expected_frame_count": r.expected_frame_count,
-                "record_duration_sec": r.record_duration_sec, "ranges_m": "/".join(map(str, ranges)),
+                "record_duration_sec": duration, "stride_sec": stride / FRAME_RATE,
+                "ranges_m": "/".join(map(str, ranges)),
                 "distance_m": getattr(r, "distance_m", ""), "facing": getattr(r, "facing", "")}
         cue = r.action_cue_sec if not pd.isna(r.action_cue_sec) else None
+        if is_long_nonfall(metadata, len(summed), FRAME_RATE):
+            cue = None
         if cue is None:
-            row = {**base, "continuous": True, **analyse_continuous_trial(power, summed, ranges)}
+            row = {**base, "continuous": True, **analyse_continuous_trial(power, summed, ranges, stride)}
             peak = None
         else:
-            row = {**base, "continuous": False, **analyse_event_trial(power, summed, ranges, cue)}
+            row = {**base, "continuous": False, **analyse_event_trial(power, summed, ranges, cue, stride)}
             peak = row["peak_s"]
         row["flags"] = flags_for(row)
         rows.append(row)

@@ -1,4 +1,19 @@
-This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
+# Ứng dụng giám sát té ngã
+
+App nhận MQTT qua WebSocket, hiển thị cảnh báo và gửi lệnh bật/tắt hoặc tắt còi
+tới Pi. Kết nối broker và trạng thái Pi được theo dõi riêng: heartbeat mặc định
+5 s, quá 15 s không có phản hồi thì Pi được hiển thị offline. A7680C là kênh
+SMS/gọi dự phòng do Pi điều khiển, không phải tùy chọn chuyển Internet trong app.
+
+Cấu hình broker ở `src/services/mqttService.ts`, device ID ở `IotTracker`
+(mặc định `pi-01`). Chi tiết queue, ACK, bridge FCM và giới hạn chống trùng nằm
+trong [hướng dẫn IoT](../../raspberry_pi/README.md).
+
+Chạy `npm run test:iot` với Node >=22.11 để kiểm thử giao thức mà không cần
+cài dependencies React Native. Các kiểm thử này không thay thế build app,
+thử push FCM trên điện thoại và kiểm tra phần cứng Pi.
+
+Phần bên dưới là hướng dẫn khởi chạy React Native.
 
 # Getting Started
 

@@ -3,7 +3,7 @@ Huấn luyện MobileNetV2 phát hiện ngã (fall / non-fall) trên spectrogram
 
 Hai cấu hình (cùng cách chọn window: fall = chỉ window chứa cú ngã, non-fall = mọi window; xem window_selection.py):
   baseline    : MobileNetV2 pretrained (ImageNet), mặc định fine-tune 1 module cuối + classifier, không tăng cường dữ liệu
-  radar_specaug : như trên + RadarSpecAugment (She, Lou, Ye, IEEE Sensors Letters 2021): frequency disturbance + frequency shift
+  radar_specaug : như trên + RadarSpecAugment (She, Lou, Ye, IEEE Sensors Letters 2021): time shift + frequency disturbance + frequency shift
 
 Đánh giá: 5-fold cross-validation theo trial (StratifiedGroupKFold, phân tầng theo loại hoạt động),
 20% trial train làm validation để dừng sớm; kết quả gồm chỉ số theo window (window được chọn của trial
@@ -16,11 +16,9 @@ Model từng fold: ai/outputs/checkpoints/<out-name>/<cấu hình>[_s<seed>]_fol
 Model cuối  : ai/outputs/checkpoints/mobilenet_v2_<tên cấu hình bỏ "_specaug">.pt (radar_specaug -> mobilenet_v2_radar.pt)
 
 Chạy (trong thư mục ai/notebooks):
-  python train_model.py --split loso --split-file ../outputs/logs/loso_p5/split.csv --unfreeze-last 1 --out-name loso_p5_u1
-                                                 # LOSO cả 2 cấu hình, chạy 1 lần; cấu hình đã xong thì bỏ qua -> chạy lại được sau khi bị ngắt (--overwrite để chạy lại)
-  python train_model.py --split loso --unfreeze-last 1 --out-name loso_p5_u1 --seeds 0 1 2   # nhiều seed để đo nhiễu (file có hậu tố _s<seed>)
-  python train_model.py --split loso --unfreeze-last 1 --out-name loso_p5_u1 --experiments radar_specaug   # chỉ 1 cấu hình
-  python train_model.py --split loso --split-file ../outputs/logs/loso_p5/split.csv --unfreeze-last 0 --out-name loso_p5_classifier --seeds 0 1 2   # chỉ train classifier
+  python train_model.py --split loso --split-file ../outputs/logs/loso_p5_u5/split.csv --unfreeze-last 19 --out-name loso_p5_full --seeds 0
+  python train_model.py --split cv --unfreeze-last 5 --out-name cv_p5_u5 --seeds 0
+  # Cả hai cấu hình baseline/RadarSpecAugment; đã có kết quả thì bỏ qua. --overwrite mới huấn luyện lại.
   python train_model.py --final radar_specaug    # huấn luyện model cuối trên toàn bộ dữ liệu
 Notebook review_model.ipynb import file này để dùng lại dataset / augmentation / hàm đánh giá, không huấn luyện lại.
 """
@@ -113,13 +111,13 @@ IMAGENET_STD = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
 
 
 # RadarSpecAugment (She, Lou, Ye, IEEE Sensors Letters 2021): 3 phép trên spectrogram micro-Doppler giữ động học -
-# time shift, frequency disturbance, frequency shift. Ở đây dùng 2 phép về tần số (vận tốc); time shift đã có sẵn
-# qua các window trượt 1 s (cùng một động tác nằm ở nhiều vị trí khác nhau trong window).
+# time shift, frequency disturbance, frequency shift. Time shift bổ sung dịch thời gian nhỏ hơn bước cắt window.
 # Bài gốc: mỗi mẫu train có 50% xác suất được augment, mỗi phép có 50% xác suất tác dụng. Các số R, p, n của bài gắn với
 # radar 24 GHz của họ (R2 = 15, R3 = 10 bin, p = 0.3); n (số điểm mạnh nhất) bài không nêu trong phần đã đọc.
-# Các số dưới đây là TỰ CHỌN: R_shift = 2 bin (0.22 m/s), R_dist = 3 bin (giữ tỉ lệ R2/R3 = 1.5 của bài),
-# p_point = 0.3 như bài, top_frac = 5% điểm sáng nhất.
-RADAR_SPECAUG = {"p_sample": 0.5, "p_method": 0.5, "R_shift": 2, "R_dist": 3, "p_point": 0.3, "top_frac": 0.05}
+# Các số dưới đây là TỰ CHỌN: R_time = 3 cột (0.3 s), R_shift = 2 bin (0.22 m/s), R_dist = 3 bin (0.33 m/s),
+# top_frac = 5% điểm sáng nhất; p_point = 0.3 như bài. Tỉ lệ R_dist/R_shift không chứng minh mức dịch là tối ưu.
+RADAR_SPECAUG = {"p_sample": 0.5, "p_method": 0.5, "R_time": 3,
+                 "R_shift": 2, "R_dist": 3, "p_point": 0.3, "top_frac": 0.05}
 _ZERO_ROW = 31   # hàng của bin 0 m/s trong ảnh 64 x 64 (fftshift: bin 32; flipud: hàng 63 - 32 = 31), xem signal_processing
 
 
@@ -131,6 +129,34 @@ def _to_native(image: np.ndarray) -> np.ndarray:
 def _to_image(native: np.ndarray, size: int) -> np.ndarray:
     """Lưới 64 x 64 -> ảnh size x size, cùng phép resize bicubic với signal_processing.window_to_image."""
     return np.clip(cv2.resize(native, (size, size), interpolation=cv2.INTER_CUBIC), 0.0, 1.0)
+
+
+def time_shift_native(x: np.ndarray, direction: int, bins: int) -> np.ndarray:
+    """Dịch thời gian trên lưới 64 cột (0.1 s/cột); +1 = sang phải, không cuộn vòng.
+
+    Vùng trống dùng trung vị theo thời gian của từng hàng Doppler để giữ dạng nền vận tốc.
+    Đây là quy tắc đệm của project, không phải thông số do bài gốc quy định.
+    """
+    if direction not in (-1, 1) or not 0 <= bins < x.shape[1]:
+        raise ValueError("direction phải là -1/+1; số cột dịch phải nằm trong độ rộng window")
+    if bins == 0:
+        return x.copy()
+    out = np.broadcast_to(np.median(x, axis=1, keepdims=True), x.shape).copy()
+    if direction > 0:
+        out[:, bins:] = x[:, :-bins]
+    else:
+        out[:, :-bins] = x[:, bins:]
+    return out
+
+
+def time_shift(image: np.ndarray, rng, policy: dict = RADAR_SPECAUG,
+               direction: int = None, bins: int = None):
+    """Time shift cho ảnh 224 (xem/dùng riêng); bins tính trên lưới 64 cột, không phải pixel 224."""
+    direction = int(rng.choice([-1, 1])) if direction is None else direction
+    bins = int(rng.integers(0, policy["R_time"] + 1)) if bins is None else bins
+    if bins == 0:
+        return image.copy()
+    return _to_image(time_shift_native(_to_native(image), direction, bins), image.shape[0])
 
 
 def freq_shift_native(x: np.ndarray, direction: int, bins: int) -> np.ndarray:
@@ -182,12 +208,26 @@ def freq_disturb(image: np.ndarray, rng, policy: dict = RADAR_SPECAUG):
     return _to_image(x, image.shape[0])
 
 
-def radar_specaugment(image: np.ndarray, rng, policy: dict = RADAR_SPECAUG) -> np.ndarray:
-    """RadarSpecAugment (hai phép về tần số): 50% mẫu được augment; trong đó mỗi phép tác dụng với xác suất 50%."""
+def radar_specaugment(image: np.ndarray, rng, policy: dict = RADAR_SPECAUG,
+                     time_bounds: tuple[int, int] = None) -> np.ndarray:
+    """Ba phép: 50% mẫu được chọn, mỗi phép có xác suất 50%.
+
+    time_bounds giới hạn số cột dịch có dấu để không cắt khoảng sự kiện PBC của fall.
+    R_time=0 (hoặc policy cũ thiếu khóa này) giữ hành vi hai phép cũ, không thêm lượt lấy RNG.
+    """
     if rng.random() >= policy["p_sample"]:
         return image
     x = _to_native(image)
     applied = False
+    if policy.get("R_time", 0) > 0 and rng.random() < policy["p_method"]:
+        direction = int(rng.choice([-1, 1]))
+        limit = policy["R_time"]
+        if time_bounds is not None:
+            limit = min(limit, time_bounds[1] if direction > 0 else -time_bounds[0])
+        bins = int(rng.integers(0, max(0, limit) + 1))
+        if bins:
+            x = time_shift_native(x, direction, bins)
+            applied = True
     if rng.random() < policy["p_method"]:
         x = freq_disturb_native(x, rng, policy["R_dist"], policy["p_point"], policy["top_frac"])
         applied = True
@@ -198,6 +238,24 @@ def radar_specaugment(image: np.ndarray, rng, policy: dict = RADAR_SPECAUG) -> n
 
 
 AUGMENTATIONS = {"radar_specaug": radar_specaugment}
+
+
+def fall_time_shift_bounds(row) -> tuple[int, int] | None:
+    """Khoảng dịch hợp lệ trên lưới thời gian gốc; non-fall không cần giới hạn theo PBC.
+
+    Fall thiếu mốc hoặc đã bị cắt khoảng PBC: bỏ riêng time shift, vẫn dùng hai phép vận tốc.
+    Mốc PBC là ước lượng, nên vẫn cần duyệt ảnh augmentation khi đánh giá dữ liệu.
+    """
+    if row["label_id"] != 1:
+        return None
+    try:
+        start = float(row.get("event_start_sec", np.nan)) * FRAME_RATE - float(row["start_frame"])
+        end = float(row.get("event_end_sec", np.nan)) * FRAME_RATE - float(row["start_frame"])
+    except (TypeError, ValueError, KeyError):
+        return (0, 0)
+    if not np.isfinite([start, end]).all() or start < -1e-6 or end > NATIVE_SIZE + 1e-6 or end <= start:
+        return (0, 0)
+    return (int(np.ceil(-start - 1e-6)), int(np.floor(NATIVE_SIZE - end + 1e-6)))
 
 
 class SpectrogramDataset(Dataset):
@@ -215,7 +273,7 @@ class SpectrogramDataset(Dataset):
         row = self.frame.iloc[index]
         image = np.load(row["npy_file"]).astype(np.float32)
         if self.augment:
-            image = self.augment(image, self.rng)
+            image = self.augment(image, self.rng, time_bounds=fall_time_shift_bounds(row))
         x = torch.from_numpy(np.ascontiguousarray(image)).unsqueeze(0).repeat(3, 1, 1)
         return (x - IMAGENET_MEAN) / IMAGENET_STD, torch.tensor(row["label_id"], dtype=torch.long)
 
@@ -432,6 +490,7 @@ def cross_validate(name: str, augmentation: str, split: pd.DataFrame = None, see
             path.parent.mkdir(parents=True, exist_ok=True)
             torch.save({"model_state_dict": model.state_dict(), "experiment": name, "seed": seed, "fold": int(fold),
                         "best_epoch": best_epoch, "config": CONFIG, "processed": str(PROCESSED_DIR),
+                        "augmentation_policy": dict(RADAR_SPECAUG) if augmentation == "radar_specaug" else None,
                         "trials": {"train": fit_trials, "val": val_trials, "test": test_trials}}, path)
 
         stream_df = all_windows[all_windows["trial_id"].isin(test_trials)]
@@ -543,6 +602,7 @@ def train_final(name: str, threshold: float = 0.3, consecutive: int = 3) -> Path
     path = CHECKPOINT_DIR / f"mobilenet_v2_{name.replace('_specaug', '')}.pt"
     torch.save({"model_state_dict": model.state_dict(), "config": CONFIG, "experiment": name,
                 "best_epoch": best_epoch, "threshold": threshold, "consecutive": consecutive,
+                "augmentation_policy": dict(RADAR_SPECAUG) if EXPERIMENTS[name] == "radar_specaug" else None,
                 "trials": {"train": fit_trials, "val": val_trials},
                 "source_dataset": {"processed": str(PROCESSED_DIR), "metadata_sha256": {
                     filename: sha256((PROCESSED_DIR / filename).read_bytes()).hexdigest()
@@ -593,6 +653,8 @@ def main():
         PROCESSED_DIR = args.processed.resolve()
     CONFIG.update(epochs=args.epochs, patience=args.patience, unfreeze_last=args.unfreeze_last)
     print(f"Thiết bị: {DEVICE} | dữ liệu: {PROCESSED_DIR} | cấu hình: {CONFIG}", flush=True)
+    if args.final == "radar_specaug" or (not args.final and "radar_specaug" in args.experiments):
+        print(f"RadarSpecAugment (chỉ train): {RADAR_SPECAUG}", flush=True)
     if DEVICE == "cuda":
         print(f"GPU: {torch.cuda.get_device_name(0)} | PyTorch: {torch.__version__} | CUDA: {torch.version.cuda}", flush=True)
 

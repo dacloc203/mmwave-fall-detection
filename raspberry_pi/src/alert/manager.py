@@ -1,0 +1,184 @@
+"""Core-2 dispatcher: one alarm/state owner and independent GPIO/network queues."""
+import queue
+import threading
+import time
+
+from .alarm_rules import AlarmConfig, EventAlarm
+
+WATCHDOG_SEC = 10.
+
+
+class FallAlarm:
+    """Threshold/K/cooldown, sharing the causal policy used for offline evaluation."""
+
+    def __init__(self, threshold: float = 0.5, consecutive: int = 2,
+                 cooldown_sec: float = 0., stride_sec: float = .5):
+        self.threshold, self.consecutive = threshold, consecutive
+        self.cooldown_sec, self.stride_sec = cooldown_sec, stride_sec
+        self._policy = EventAlarm(AlarmConfig(threshold, consecutive, cooldown_sec=cooldown_sec), stride_sec)
+        self._clock = -stride_sec
+
+    def reset_sequence(self):
+        """Forget an interrupted positive run; preserve the last alarm's cooldown."""
+        self._policy.reset_sequence()
+
+    def update(self, prob: float, end_sec: float | None = None) -> bool:
+        end_sec = self._clock + self.stride_sec if end_sec is None else end_sec
+        fired = self._policy.update(prob, end_sec)
+        self._clock = end_sec
+        return fired
+
+class AlertManager:
+    def __init__(self, actuators, uplink, watchdog_sec=WATCHDOG_SEC, warmup_sec=6.4,
+                 allow_simulated_falls=False):
+        self.actuators, self.uplink = actuators, uplink
+        self.watchdog_sec, self.warmup_sec = watchdog_sec, warmup_sec
+        self.allow_simulated_falls = allow_simulated_falls
+        self._act_q, self._net_q, self._control_q = queue.Queue(), queue.Queue(), queue.Queue()
+        self.state = dict(system_on=True, alarm_on=False, radar_connected=bool(allow_simulated_falls))
+        self.state.update(model_ready=False, last_result_monotonic=None)
+        self.alarm = None
+        self._threads = []
+
+    def post_command(self, command, *, acknowledge=False):
+        # Button and MQTT callbacks only enter this queue. The dispatcher owns state.
+        self._control_q.put((command, acknowledge))
+
+    def _emit(self, event):
+        event = dict(event, state=dict(self.state))
+        self._act_q.put(event)
+        self._net_q.put(event)
+
+    def _service(self, inbox, backend, name):
+        try:
+            backend.start(self.post_command)
+            while True:
+                try:
+                    event = inbox.get(timeout=.02)
+                except queue.Empty:
+                    event = ...
+                if event is None:
+                    break
+                if event is not ...:
+                    backend.handle(event)
+                backend.tick(time.monotonic())
+        except Exception as exc:
+            self._control_q.put(('error', f'{name}: {exc!r}'))
+        finally:
+            try:
+                backend.close()
+            except Exception as exc:
+                self._control_q.put(('error', f'{name} close: {exc!r}'))
+
+    def _commands(self, report_q):
+        for _ in range(32):
+            try:
+                command, value = self._control_q.get_nowait()
+            except queue.Empty:
+                break
+            if command == 'error':
+                report_q.put(('error', value))
+                return False
+            if command == 'stop':
+                return False
+            if command in ('on', 'off'):
+                enabled = command == 'on'
+                if enabled != self.state['system_on']:
+                    self.state['system_on'] = enabled
+                    if self.alarm is not None:
+                        self.alarm.reset_sequence()
+                    if not enabled:
+                        self.state['alarm_on'] = False
+                    self._emit({'type': 'state'})
+            elif command == 'silence':
+                self.state['alarm_on'] = False
+                # This event reaches the network BEFORE any later state snapshot,
+                # so an early physical ACK can still wait for the bridge alert ID.
+                self._emit({'type': 'silence', 'acknowledge': bool(value)})
+            elif command == 'fall' and self.allow_simulated_falls and self.state['system_on']:
+                self.state['alarm_on'] = True
+                self._emit({'type': 'fall', 'time_sec': time.monotonic(), 'prob': 1.})
+        return True
+
+    def run(self, in_q, report_q, stop_event=None):
+        self._threads = [
+            threading.Thread(target=self._service, args=(self._act_q, self.actuators, 'gpio'),
+                             name='actuator', daemon=True),
+            threading.Thread(target=self._service, args=(self._net_q, self.uplink, 'network'),
+                             name='network', daemon=True),
+        ]
+        for thread in self._threads:
+            thread.start()
+        self._emit({'type': 'state'})
+        last_window, faulted, n_windows = None, False, 0
+        try:
+            while stop_event is None or not stop_event.is_set():
+                if not self._commands(report_q):
+                    break
+                try:
+                    msg = in_q.get(timeout=.02)
+                except queue.Empty:
+                    if last_window is not None and self.watchdog_sec is not None:
+                        limit = self.watchdog_sec + (self.warmup_sec if n_windows == 0 else 0.)
+                        if not faulted and time.monotonic() - last_window >= limit:
+                            faulted = True
+                            self.alarm.reset_sequence()
+                            self.state['radar_connected'] = False
+                            self._emit({'type': 'sensor_fault', 'silent_sec': self.watchdog_sec})
+                            report_q.put(('fault', self.watchdog_sec))
+                    continue
+                kind = msg[0]
+                if kind == 'ready':
+                    self.alarm = FallAlarm(msg[1], msg[2], msg[3] if len(msg) > 3 else 0.,
+                                           msg[4] if len(msg) > 4 else .5)
+                    last_window, faulted, n_windows = time.monotonic(), False, 0
+                    self.state['model_ready'] = True
+                    self._emit({'type': 'state'})
+                elif kind == 'window':
+                    if self.alarm is None:
+                        raise ValueError('Inference must announce ready before sending windows')
+                    _, idx, end_sec, prob, ms_img, ms_model = msg
+                    n_windows += 1
+                    last_window, faulted = time.monotonic(), False
+                    self.state['last_result_monotonic'] = last_window
+                    recovered = not self.state['radar_connected']
+                    self.state['radar_connected'] = True
+                    fired = self.alarm.update(prob, end_sec) if self.state['system_on'] else False
+                    if fired:
+                        self.state['alarm_on'] = True
+                        self._emit({'type': 'fall', 'time_sec': end_sec, 'prob': prob})
+                    elif recovered:
+                        self._emit({'type': 'state'})
+                    self._net_q.put({'type': 'telemetry', 'state': dict(self.state)})
+                    report_q.put(('window', idx, end_sec, prob, fired, ms_img, ms_model))
+                elif kind == 'gap':
+                    if self.alarm is not None:
+                        self.alarm.reset_sequence()
+                    n_windows, last_window, faulted = 0, time.monotonic(), False
+                    self.state['radar_connected'] = False
+                    self._emit({'type': 'state'})
+                    report_q.put(msg)
+                elif kind == 'error':
+                    report_q.put(msg)
+                    break
+                elif kind == 'done':
+                    break
+                else:
+                    raise ValueError(f'Unknown inference message: {kind}')
+        except KeyboardInterrupt:
+            pass
+        except Exception as exc:
+            report_q.put(('error', f'alert: {exc!r}'))
+        finally:
+            for inbox in (self._act_q, self._net_q):
+                inbox.put(None)
+            for thread in self._threads:
+                thread.join(timeout=18)
+                if thread.is_alive():
+                    report_q.put(('error', f'{thread.name} did not stop within 18s'))
+            # Report failures discovered during backend shutdown before done.
+            while not self._control_q.empty():
+                command, value = self._control_q.get_nowait()
+                if command == 'error':
+                    report_q.put(('error', value))
+            report_q.put(('done',))

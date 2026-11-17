@@ -4,6 +4,10 @@ opencv-python-headless
 torch
 torchvision
 acconeer-exptool==7.18.2   # xm125.py (radar thật hoặc --mock)
+# Optional core-2 hardware/network backends (--gpio / --mqtt / --sim)
+gpiozero>=2,<3
+paho-mqtt>=2,<3
+pyserial>=3.5,<4
 # Chỉ để phát lại file .h5 (FileSource) và kiểm tra bằng replay.py:
 h5py
 pandas

@@ -5,6 +5,21 @@ __pycache__/
 .venv/
 venv/
 
+# Cấu hình cá nhân và thông tin đăng nhập (không đưa lên GitHub)
+/.claude/
+/CLAUDE.md
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+!mobile_app/FallDetectApp/android/app/debug.keystore
+*-firebase-adminsdk-*.json
+
 # Dữ liệu sinh ra (tạo lại bằng image_preprocessing.py + window_selection.py),
 # NHƯNG giữ các file ghi tay trong processed/person_<id>/
 ai/data/processed/*
@@ -23,7 +38,8 @@ ai/data/processed/person_*/*/*
 # Bản lưu dataset stride 0.5 s trước khi chuyển processed sang stride 1 s
 ai/data/processed_05s/
 ai/outputs/figures/
-# model từng fold của train_model.py (nhiều seed, ~9 MB/file); chỉ mobilenet_v2_radar.pt ở thư mục gốc được theo dõi
+# Bỏ qua checkpoint của lần train mới. Các checkpoint từng được Git theo dõi
+# vẫn được giữ để máy khác có thể review/replay các bộ model hiện có.
 ai/outputs/checkpoints/*/
 # React Native / Expo
 node_modules/
@@ -31,7 +47,21 @@ node_modules/
 
 # bản ghi radar thô (main.py --record)
 raspberry_pi/recordings/
+raspberry_pi/outputs/
 
 # Tài liệu chỉ lưu trên máy
-/IoT_system_RFD.docx
 /sensors-26-02650.pdf
+/s11063-026-11851-4.pdf
+/she2021.pdf
+
+# Regenerable deployment replay caches and notebook runtime files
+ai/outputs/logs/deployment_s05_inputs/
+ai/outputs/logs/*_s05/replay_chunks/
+ai/outputs/logs/deployment_s05_progress.log
+ai/outputs/logs/.notebook_runtime/
+
+# Compact notebook replay outputs (keep policies, summary and provenance in Git)
+ai/outputs/postprocessing/.cache/
+ai/outputs/postprocessing/*/validation_probs.csv
+ai/outputs/postprocessing/*/test_probs.csv
+ai/outputs/postprocessing/*/validation_search.csv

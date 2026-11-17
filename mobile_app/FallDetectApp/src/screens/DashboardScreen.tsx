@@ -17,10 +17,9 @@ export default function DashboardScreen() {
   const dispatch = useDispatch();
   
   // Lấy trạng thái thực tế từ Redux Store (cập nhật tự động qua MQTT)
-  const { isSystemOn, radarConnected, hasFallen, brokerConnected} = useSelector((state: RootState) => state.system);
+  const { isSystemOn, radarConnected, hasFallen, brokerConnected, deviceOnline, simConfigured, simRunning, simStage } = useSelector((state: RootState) => state.system);
 
   // Giữ lại state cục bộ cho UI (Modal và tuỳ chọn mạng)
-  const [networkType, setNetworkType] = useState<'WIFI' | 'SIM'>('WIFI');
   const [isNetworkModalVisible, setNetworkModalVisible] = useState<boolean>(false);
 
   // Gửi lệnh bật/tắt nguồn xuống Raspberry Pi
@@ -29,24 +28,13 @@ export default function DashboardScreen() {
     publishMessage('app/control/power', newState ? '1' : '0');
   };
 
-  // Gửi lệnh yêu cầu phần cứng đổi mạng
-  const handleNetworkChange = (type: 'WIFI' | 'SIM') => {
-    setNetworkType(type);
-    setNetworkModalVisible(false);
-    publishMessage('app/control/network', type === 'WIFI' ? 'wifi' : 'sim');
-
-    dispatch(addLog({
-      id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
-      time: new Date().toLocaleTimeString('vi-VN'),
-      message: type === 'WIFI' ? 'Đã chuyển sang mạng WiFi' : 'Mất kết nối WiFi, chuyển sang SIM 4G',
-      type: type === 'WIFI' ? 'info' : 'warning'
-    }));
-  };
-
   // Tắt cảnh báo té ngã trên App và gửi lệnh tắt còi báo động xuống Pi (nếu có)
   const handleDismissAlert = () => {
     dispatch(setFallAlert(false));
-    publishMessage('app/control/alert', 'dismiss'); 
+    if (!publishMessage('app/control/alert', 'dismiss')) {
+      dispatch(addLog({ id: Date.now().toString(), time: new Date().toLocaleTimeString('vi-VN'),
+        message: 'Đã tắt cảnh báo trên app; chưa gửi được lệnh tắt còi tới Pi.', type: 'warning' }));
+    }
   };
 
   return (
@@ -85,7 +73,7 @@ export default function DashboardScreen() {
                 styles.brokerStatusText, 
                 brokerConnected ? styles.textConnected : styles.textDisconnected
               ]}>
-                {brokerConnected ? 'Đã kết nối máy chủ AWS' : 'Đang kết nối Broker...'}
+                {brokerConnected ? (deviceOnline ? 'Máy chủ và Pi đã kết nối' : 'Đã nối máy chủ · Pi chưa phản hồi') : 'Đang kết nối Broker...'}
               </Text>
             </View>
           </View>
@@ -120,19 +108,19 @@ export default function DashboardScreen() {
           />
 
           <StatusPanel 
-            title="Kết nối Mạng" 
-            subtitle={networkType === 'WIFI' ? "WiFi" : "A7680C"}
-            statusText={networkType === 'WIFI' ? "WIFI" : "SIM 4G"} 
-            statusColor={networkType === 'WIFI' ? colors.success : colors.warning}
-            iconName={networkType === 'WIFI' ? "wifi-outline" : "cellular-outline"}
-            iconLabel={networkType === 'WIFI' ? "WiFi" : "4G"}
+            title="Kênh cảnh báo"
+            subtitle="MQTT và A7680C SMS/gọi dự phòng"
+            statusText={!deviceOnline ? 'CHƯA CÓ TRẠNG THÁI PI' : simConfigured && simRunning ? 'ĐÃ CẤU HÌNH DỰ PHÒNG' : 'MQTT'}
+            statusColor={deviceOnline ? colors.success : colors.warning}
+            iconName="cellular-outline"
+            iconLabel="Cảnh báo"
             onPress={() => setNetworkModalVisible(true)}
           />
           
-          {networkType === 'SIM' && (
+          {deviceOnline && simConfigured && ['queued', 'preparing', 'sms_submitted', 'sms_unknown', 'calling', 'error'].includes(simStage) && (
             <GlassCard style={styles.alertCard}>
               <Text style={styles.alertText}>
-                ⚠️ Cảnh báo: Đã mất kết nối WiFi. Hệ thống đang sử dụng module SIM A7680C để truyền dữ liệu.
+                {simStage === 'error' ? '⚠️ Kênh SMS/gọi đang có lỗi. Kiểm tra Pi và module A7680C.' : 'Pi đã kích hoạt kênh SMS/gọi dự phòng. Trạng thái này chưa xác nhận điện thoại đã nhận cảnh báo.'}
               </Text>
             </GlassCard>
           )}
@@ -153,25 +141,25 @@ export default function DashboardScreen() {
             
             <TouchableWithoutFeedback>
               <View style={styles.modalContent}>
-                <Text style={styles.modalTitle}>Chọn mạng kết nối</Text>
+                <Text style={styles.modalTitle}>Các kênh cảnh báo</Text>
                 
                 <TouchableOpacity 
-                  style={[styles.networkOption, networkType === 'WIFI' && styles.networkOptionActive]}
-                  onPress={() => handleNetworkChange('WIFI')}
+                  style={styles.networkOption}
+                  onPress={() => setNetworkModalVisible(false)}
                 >
-                  <Icon name="wifi" size={24} color={networkType === 'WIFI' ? colors.success : '#7F8C8D'} />
-                  <Text style={[styles.networkOptionText, networkType === 'WIFI' && {color: colors.success, fontWeight: 'bold'}]}>
-                    Mạng WiFi (Mặc định)
+                  <Icon name="wifi" size={24} color={colors.success} />
+                  <Text style={styles.networkOptionText}>
+                    MQTT qua kết nối mạng của Pi
                   </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity 
-                  style={[styles.networkOption, networkType === 'SIM' && styles.networkOptionActive]}
-                  onPress={() => handleNetworkChange('SIM')}
+                  style={styles.networkOption}
+                  onPress={() => setNetworkModalVisible(false)}
                 >
-                  <Icon name="cellular" size={24} color={networkType === 'SIM' ? colors.warning : '#7F8C8D'} />
-                  <Text style={[styles.networkOptionText, networkType === 'SIM' && {color: colors.warning, fontWeight: 'bold'}]}>
-                    Mạng 4G (SIM A7680C)
+                  <Icon name="cellular" size={24} color={colors.warning} />
+                  <Text style={styles.networkOptionText}>
+                    A7680C tự gửi SMS/gọi khi MQTT chưa xác nhận. Không chuyển Internet sang SIM.
                   </Text>
                 </TouchableOpacity>
 

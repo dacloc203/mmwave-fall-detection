@@ -7,7 +7,8 @@
     "ios": "react-native run-ios",
     "lint": "eslint .",
     "start": "react-native start",
-    "test": "jest"
+    "test": "jest",
+    "test:iot": "node --experimental-strip-types --test __tests__/iotProtocol.test.mjs"
   },
   "dependencies": {
     "@notifee/react-native": "^9.1.8",

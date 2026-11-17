@@ -9,7 +9,7 @@ import { Provider } from 'react-redux';
 import { store } from './src/store/store';
 
 // 2. Import dịch vụ kết nối MQTT
-import { connectMQTT } from './src/services/mqttService';
+import { connectMQTT, disconnectMQTT } from './src/services/mqttService';
 
 // Thêm dòng import Notifee
 import notifee from '@notifee/react-native';
@@ -25,6 +25,7 @@ export default function App() {
     requestNotificationPermission();
 
     connectMQTT();
+    return () => disconnectMQTT();
   }, []);
 
   return (
