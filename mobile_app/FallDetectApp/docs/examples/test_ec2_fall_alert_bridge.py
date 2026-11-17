@@ -151,13 +151,14 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(clear['active'], '0')
         self.assertEqual(wire_state(self.repo.read())['revision'], 2)
 
-    def test_fcm_uses_data_only_high_priority_short_reminders_and_longer_clear_ttl(self):
+    def test_android_renders_active_push_without_js_and_clear_stays_silent(self):
         firebase = types.ModuleType('firebase_admin')
         firebase.initialize_app = Mock()
         firebase.credentials = types.SimpleNamespace(Certificate=Mock())
         messaging = types.SimpleNamespace(
             Message=lambda **kwargs: types.SimpleNamespace(**kwargs),
             AndroidConfig=lambda **kwargs: types.SimpleNamespace(**kwargs),
+            AndroidNotification=lambda **kwargs: types.SimpleNamespace(**kwargs),
             APNSConfig=lambda **kwargs: types.SimpleNamespace(**kwargs),
             APNSPayload=lambda value: value, Aps=lambda **kwargs: kwargs, send=Mock(),
         )
@@ -170,13 +171,25 @@ class BridgeTests(unittest.TestCase):
             self.assertFalse(hasattr(message, 'notification'))
             self.assertEqual(message.topic, 'fall_alerts')
             self.assertEqual(message.android.priority, 'high')
-            self.assertEqual(message.android.ttl.total_seconds(), 10)
+            self.assertEqual(message.android.ttl.total_seconds(), 60)
+            self.assertEqual(message.android.notification.channel_id, 'critical_alert')
+            self.assertEqual(message.android.notification.tag, 'fall-pi-01-' + state['alert_id'])
+            self.assertEqual(message.android.notification.title, message.data['title'])
+            self.assertTrue(message.android.notification.sticky)
+            self.now = 5
+            self.engine.tick()
+            send(self.repo.read())
+            repeated = messaging.send.call_args.args[0]
+            self.assertEqual(repeated.android.notification.tag, message.android.notification.tag)
+            self.assertEqual(repeated.data['reminder_seq'], '2')
+            self.assertEqual(repeated.android.collapse_key, message.android.collapse_key)
             self.assertEqual(message.apns.headers['apns-push-type'], 'background')
             self.ack(state)
             send(self.repo.read())
             message = messaging.send.call_args.args[0]
             self.assertEqual(message.data['type'], 'FALL_RESOLVED')
             self.assertEqual(message.android.ttl.total_seconds(), 86400)
+            self.assertIsNone(message.android.notification)
 
     def test_slow_fcm_never_blocks_hardware_acknowledgement(self):
         entered = threading.Event()
@@ -209,6 +222,29 @@ class BridgeTests(unittest.TestCase):
             release.set()
             stopped.set()
             worker.join(2)
+
+    def test_real_firebase_sdk_encodes_payload_offline_when_installed(self):
+        try:
+            from firebase_admin import messaging
+        except ImportError:
+            self.skipTest('Install bridge requirements to run the real SDK contract check')
+        # Real constructors/validator; replace only credentials and network.
+        with patch('firebase_admin.initialize_app'), patch('firebase_admin.credentials.Certificate'), \
+             patch('firebase_admin.messaging.send', return_value='offline-test') as send:
+            sender = firebase_sender('unused-test-key.json', 'fall_alerts')
+            state = self.start()
+            sender(state)
+            payload = messaging._MessagingService.encode_message(send.call_args.args[0])
+            self.assertEqual(payload['android']['notification']['channel_id'], 'critical_alert')
+            self.assertTrue(payload['android']['notification']['sticky'])
+            self.assertEqual(payload['android']['notification']['notification_priority'], 'PRIORITY_HIGH')
+            self.assertEqual(payload['android']['ttl'], '60s')
+            self.assertEqual(payload['data']['reminder_seq'], '1')
+            self.ack(state)
+            sender(self.repo.read())
+            payload = messaging._MessagingService.encode_message(send.call_args.args[0])
+            self.assertNotIn('notification', payload['android'])
+            self.assertEqual(payload['android']['ttl'], '86400s')
 
 
 if __name__ == '__main__':

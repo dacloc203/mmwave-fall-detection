@@ -2,9 +2,23 @@ import { Platform } from 'react-native';
 import notifee, { AndroidImportance } from '@notifee/react-native';
 import { getMessaging, subscribeToTopic, unsubscribeFromTopic } from '@react-native-firebase/messaging';
 import { readAppSettings } from '../storage/settingsStorage';
+import { FallAlertState, FALL_NOTIFICATION_ID } from './alertProtocol';
 
 export const ALERT_CHANNEL_ID = 'critical_alert';
 const ALERT_TOPIC = 'fall_alerts';
+
+// Firebase Android uses notification ID 0 with the server-provided tag.
+// Target one incident so a delayed clear cannot remove a newer alert.
+export async function cancelSystemFallNotification(state: FallAlertState) {
+  if (Platform.OS === 'android' && state.alert_id) {
+    await notifee.cancelNotification('0', `fall-${state.device_id}-${state.alert_id}`);
+  }
+}
+
+export async function cancelFallNotifications(state: FallAlertState | null) {
+  await notifee.cancelNotification(FALL_NOTIFICATION_ID);
+  if (state) await cancelSystemFallNotification(state);
+}
 
 export async function ensureAlertChannel() {
   if (Platform.OS !== 'android') return ALERT_CHANNEL_ID;

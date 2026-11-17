@@ -1,4 +1,5 @@
 import Paho from 'paho-mqtt';
+import { AppState } from 'react-native';
 import { store, ingestLogs } from '../store/store';
 import { addLog, setSystemPower, setRadarConnection, setBrokerConnection, invalidateDeviceState, setDeviceOnline, setNetworkType, setRequestedNetwork } from '../store/systemSlice';
 
@@ -63,7 +64,7 @@ export const connectMQTT = () => {
     if (topic === ALERT_STATE_TOPIC || topic === ALERT_REMINDER_TOPIC) {
       if (topic === ALERT_REMINDER_TOPIC && message.retained) return;
       try {
-        return receiveFallAlertState(JSON.parse(payload), topic === ALERT_REMINDER_TOPIC)
+        return receiveFallAlertState(JSON.parse(payload), topic === ALERT_REMINDER_TOPIC && AppState.currentState === 'active')
           .then(() => retryFallAcknowledgements())
           .catch(error => console.warn('Không thể cập nhật cảnh báo:', error));
       } catch (error) {
@@ -150,7 +151,7 @@ export const connectMQTT = () => {
     }
     else if (topic === 'radar/fall_alert' && payload === '1' && !message.retained) {
       if (usesServerHistory()) scheduleHistorySync();
-      return receiveLegacyFall().then(legacy => {
+      return receiveLegacyFall(AppState.currentState === 'active').then(legacy => {
         if (legacy) store.dispatch(addLog({
           id: Date.now().toString() + Math.random().toString(36).substr(2, 5),
           time: new Date().toLocaleString('vi-VN'),

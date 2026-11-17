@@ -1,4 +1,5 @@
 import Paho from 'paho-mqtt';
+import { AppState } from 'react-native';
 import notifee from '@notifee/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { flushFallAlertOperations } from '../src/services/fallAlerts';
@@ -24,10 +25,12 @@ jest.mock('paho-mqtt', () => ({
   },
 }));
 const client = jest.mocked(Paho.Client).mock.results[0].value;
+const originalAppState = AppState.currentState;
 const receive = (topic: string, payloadString: string, retained = false) =>
   client.onMessageArrived({ destinationName: topic, payloadString, retained });
 
 beforeEach(async () => {
+  AppState.currentState = 'active';
   await flushFallAlertOperations();
   await AsyncStorage.removeItem('@radar/active-alert/v1');
   await saveAppSettings(defaultSettings);
@@ -43,6 +46,23 @@ beforeEach(async () => {
   connectMQTT();
   client.onConnected();
   client.isConnected.mockReturnValue(true);
+});
+
+afterEach(() => { AppState.currentState = originalAppState; });
+
+test('background MQTT persists the incident but leaves tray rendering to FCM', async () => {
+  AppState.currentState = 'background';
+  await receive('radar/fall_alert', '1');
+  const state = {
+    version: 1, device_id: 'pi-01', alert_id: 'background-mqtt', active: true, revision: 1,
+    occurred_at: '2026-11-17T01:00:00Z', updated_at: '2026-11-17T01:00:00Z', reminder_seq: 1,
+  };
+  await receive('system/alert_reminder', JSON.stringify(state));
+  expect(store.getState().system.hasFallen).toBe(true);
+  expect(notifee.displayNotification).not.toHaveBeenCalled();
+  AppState.currentState = 'active';
+  await receive('system/alert_reminder', JSON.stringify({ ...state, reminder_seq: 2 }));
+  expect(notifee.displayNotification).toHaveBeenCalledTimes(1);
 });
 
 test('disabling push keeps live fall state and durable logs while suppressing the MQTT notification', async () => {

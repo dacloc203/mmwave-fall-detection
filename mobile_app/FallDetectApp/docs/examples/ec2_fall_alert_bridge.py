@@ -245,17 +245,31 @@ def firebase_sender(key_path, topic):
 
     def send(state):
         collapse = "fall-" + state["device_id"]
-        ttl_seconds = 10 if state["active"] else 86400
+        ttl_seconds = 60 if state["active"] else 86400
+        data = fcm_data(state)
+        # Android displays active alerts even when the React Native process is
+        # absent. Keep incident metadata in data for taps/acknowledgements.
+        # Resolutions stay silent. APNs retains its existing background flow.
+        notification = messaging.AndroidNotification(
+            title=data["title"], body=data["body"], channel_id="critical_alert",
+            tag="fall-" + state["device_id"] + "-" + state["alert_id"],
+            sound="default", color="#E74C3C", priority="high",
+            sticky=True,
+        ) if state["active"] else None
         message = messaging.Message(
-            data=fcm_data(state), topic=topic,
-            android=messaging.AndroidConfig(priority="high", ttl=timedelta(seconds=ttl_seconds), collapse_key=collapse),
+            data=data, topic=topic,
+            android=messaging.AndroidConfig(priority="high", ttl=timedelta(seconds=ttl_seconds),
+                                            collapse_key=collapse, notification=notification),
             apns=messaging.APNSConfig(
                 headers={"apns-priority": "5", "apns-push-type": "background", "apns-collapse-id": collapse,
                          "apns-expiration": str(int(time.time()) + ttl_seconds)},
                 payload=messaging.APNSPayload(messaging.Aps(content_available=True)),
             ),
         )
-        messaging.send(message)
+        response = messaging.send(message)
+        LOG.info("FCM accepted type=%s alert_id=%s revision=%s seq=%s message_id=%s",
+                 data["type"], state["alert_id"], state["revision"],
+                 data.get("reminder_seq", "-"), response)
     return send
 
 
@@ -284,6 +298,8 @@ def main():
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda signum, frame: stopping.set())
     repository = AlertRepository(database, args.device_id)
+    LOG.info("Starting bridge device=%s database=%s broker=%s:%s fcm_topic=%s interval=%ss",
+             args.device_id, database, args.broker, args.port, args.fcm_topic, INTERVAL_SECONDS)
     sender = (lambda state: LOG.info("DRY RUN FCM %s", json.dumps(fcm_data(state)))) if args.dry_run else firebase_sender(args.firebase_key, args.fcm_topic)
     push = PushWorker(repository, sender, stopping)
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="fall-alert-bridge-" + args.device_id)
@@ -301,8 +317,18 @@ def main():
         if reason_code.is_failure:
             LOG.error("MQTT connection rejected: %s", reason_code)
             return
-        mqtt_client.subscribe([(FALL_TOPIC, 1), (APP_ACK_TOPIC, 1), (HARDWARE_ACK_TOPIC, 1)])
+        result, mid = mqtt_client.subscribe([(FALL_TOPIC, 1), (APP_ACK_TOPIC, 1), (HARDWARE_ACK_TOPIC, 1)])
+        LOG.info("MQTT connected; subscribe request rc=%s mid=%s", result, mid)
         engine.publish_state()
+
+    def on_subscribe(mqtt_client, userdata, mid, reason_codes, properties):
+        if any(code.is_failure for code in reason_codes):
+            LOG.error("MQTT subscription rejected: %s", reason_codes)
+        else:
+            LOG.info("MQTT subscriptions ready mid=%s", mid)
+
+    def on_disconnect(mqtt_client, userdata, disconnect_flags, reason_code, properties):
+        LOG.warning("MQTT disconnected: %s; automatic reconnect enabled", reason_code)
 
     def on_message(mqtt_client, userdata, message):
         try:
@@ -311,6 +337,8 @@ def main():
             LOG.exception("Failed to process MQTT message on %s", message.topic)
 
     client.on_connect = on_connect
+    client.on_subscribe = on_subscribe
+    client.on_disconnect = on_disconnect
     client.on_message = on_message
     client.connect_async(args.broker, args.port, 30)
     client.loop_start()

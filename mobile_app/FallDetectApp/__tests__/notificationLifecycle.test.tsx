@@ -72,6 +72,20 @@ test('foreground FCM delivery opens the global alert and cleanup removes listene
   expect(jest.mocked(onNotificationOpenedApp).mock.results[0].value).toHaveBeenCalledTimes(1);
 });
 
+test('cold launch from an OS-rendered Firebase notification restores the dialog without acknowledgement', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  jest.mocked(getInitialNotification).mockResolvedValue({
+    data: notificationAlertData(state()), notification: { title: 'Fall' },
+  });
+  const stop = listenForAlertNotifications();
+  try {
+    await settle();
+    expect(store.getState().system.hasFallen).toBe(true);
+    expect(acknowledgeFallAlert).not.toHaveBeenCalled();
+    expect(notifee.displayNotification).not.toHaveBeenCalled();
+  } finally { stop(); platform.restore(); }
+});
+
 test('background notification presses persist the alert; swiping it away never acknowledges it', async () => {
   registerBackgroundNotificationPress();
   const handler = jest.mocked(notifee.onBackgroundEvent).mock.calls[0][0];

@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import notifee from '@notifee/react-native';
+import { Platform } from 'react-native';
 import { store } from '../src/store/store';
 import { setAlertStatus } from '../src/store/systemSlice';
 import { readLogs, flushLogWrites } from '../src/storage/logStorage';
@@ -181,4 +182,60 @@ test('invalid resolved messages do not fall back to displaying a new fall', asyn
   await handleRemoteAlert({ data: { type: 'FALL_RESOLVED' } });
   expect(store.getState().system.hasFallen).toBe(false);
   expect(notifee.displayNotification).not.toHaveBeenCalled();
+});
+
+test('Android OS-rendered reminders persist without duplicate local notifications across MQTT copies', async () => {
+  const first = active({ reminder_seq: 1 });
+  await handleRemoteAlert({ data: notificationAlertData(first), notification: { title: 'Fall' } });
+  expect(store.getState().system.hasFallen).toBe(true);
+  expect(notifee.displayNotification).not.toHaveBeenCalled();
+  store.dispatch(setAlertStatus({ active: false, pendingAcknowledgement: false }));
+  await restoreFallAlert();
+  expect(store.getState().system.hasFallen).toBe(true);
+  await receiveFallAlertState(first, true);
+  expect(notifee.displayNotification).not.toHaveBeenCalled();
+  await handleRemoteAlert({
+    data: notificationAlertData(active({ reminder_seq: 2 })), notification: { title: 'Fall' },
+  }, false);
+  expect(notifee.displayNotification).toHaveBeenCalledTimes(1);
+});
+
+test('confirmation and hardware clear remove OS notifications; late old pushes cannot remove a newer incident', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    const first = active({ reminder_seq: 1 });
+    const message = { data: notificationAlertData(first), notification: { title: 'Fall' } };
+    const oldTag = `fall-pi-01-${first.alert_id}`;
+    await handleRemoteAlert(message);
+    await prepareFallAcknowledgement();
+    expect(notifee.cancelNotification).toHaveBeenCalledWith('0', oldTag);
+    await handleRemoteAlert(message);
+    expect(store.getState().system.hasFallen).toBe(false);
+    await handleRemoteAlert({ data: notificationAlertData(active({ active: false, revision: 2 })) });
+    const next = active({ alert_id: `next-${incident}`, revision: 3, reminder_seq: 1 });
+    await handleRemoteAlert({ data: notificationAlertData(next), notification: { title: 'Fall' } });
+    jest.mocked(notifee.cancelNotification).mockClear();
+    await restoreFallAlert();
+    expect(notifee.cancelNotification).not.toHaveBeenCalled();
+    await handleRemoteAlert(message);
+    expect(notifee.cancelNotification).toHaveBeenCalledWith('0', oldTag);
+    expect(notifee.cancelNotification).not.toHaveBeenCalledWith('0', `fall-pi-01-${next.alert_id}`);
+    expect(notifee.cancelNotification).not.toHaveBeenCalledWith(FALL_NOTIFICATION_ID);
+    expect(store.getState().system.hasFallen).toBe(true);
+    await handleRemoteAlert({ data: notificationAlertData({ ...next, active: false, revision: 4 }) });
+    expect(notifee.cancelNotification).toHaveBeenCalledWith('0', `fall-pi-01-${next.alert_id}`);
+    expect(store.getState().system.hasFallen).toBe(false);
+  } finally { platform.restore(); }
+});
+
+test('opt-out cleans up an OS notification received while topic unsubscription is pending', async () => {
+  const platform = jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    await saveAppSettings({ notificationsEnabled: false });
+    const first = active({ reminder_seq: 1 });
+    await handleRemoteAlert({ data: notificationAlertData(first), notification: { title: 'Fall' } });
+    expect(notifee.cancelNotification).toHaveBeenCalledWith('0', `fall-pi-01-${first.alert_id}`);
+    expect(notifee.displayNotification).not.toHaveBeenCalled();
+    expect(store.getState().system.hasFallen).toBe(true);
+  } finally { platform.restore(); }
 });

@@ -3,7 +3,8 @@ import notifee from '@notifee/react-native';
 import { historyApiConfig, usesServerHistory } from '../config/historyApi';
 import { store, ingestLogs } from '../store/store';
 import { setAlertStatus } from '../store/systemSlice';
-import { displayAlertNotification } from './notifications';
+import { displayAlertNotification, cancelFallNotifications, cancelSystemFallNotification } from './notifications';
+import { readAppSettings } from '../storage/settingsStorage';
 import {
   ALERT_ACK_TOPIC, FALL_NOTIFICATION_ID, FallAlertAcknowledgement, FallAlertState,
   notificationAlertData, parseFallAlertState,
@@ -56,16 +57,20 @@ function updateUI(saved: SavedAlert) {
 
 export const restoreFallAlert = () => enqueue(async saved => {
   updateUI(saved);
-  if (!saved.legacy && (saved.legacyDismissed || (saved.state && !saved.state.active) || acknowledged(saved))) {
-    await notifee.cancelNotification(FALL_NOTIFICATION_ID);
+  if (!saved.legacy && ((!saved.state && saved.legacyDismissed) || (saved.state && !saved.state.active) || acknowledged(saved))) {
+    await cancelFallNotifications(saved.state);
   }
 });
 
-export function receiveFallAlertState(input: unknown, notify = false, source: 'mqtt' | 'fcm' = 'mqtt') {
+export function receiveFallAlertState(input: unknown, notify = false, source: 'mqtt' | 'fcm' = 'mqtt',
+  displayedBySystem = false) {
   const state = parseFallAlertState(input, deviceId());
   return enqueue(async saved => {
     const previous = saved.state;
-    if (previous && state.revision < previous.revision) return;
+    if (previous && state.revision < previous.revision) {
+      await cancelSystemFallNotification(state);
+      return;
+    }
     if (previous && state.revision === previous.revision &&
         (state.alert_id !== previous.alert_id || state.active !== previous.active)) {
       throw new Error('Conflicting alert revision');
@@ -85,9 +90,10 @@ export function receiveFallAlertState(input: unknown, notify = false, source: 'm
     saved.pending = saved.pending.filter(ack => ack.revision >= state.revision && state.active);
     await save(saved);
     updateUI(saved);
+    if (previous && previous.alert_id !== state.alert_id) await cancelSystemFallNotification(previous);
     if (keepRawFall) return; // A stale idle snapshot cannot erase a new raw fall.
     if (!state.active || acknowledged(saved)) {
-      await notifee.cancelNotification(FALL_NOTIFICATION_ID);
+      await cancelFallNotifications(state);
       return;
     }
     if (state.alert_id && saved.loggedAlertId !== state.alert_id) {
@@ -104,8 +110,24 @@ export function receiveFallAlertState(input: unknown, notify = false, source: 'm
     }
     // MQTT and FCM carry the same reminder sequence: show each reminder once.
     const sequence = state.reminder_seq;
+    if (displayedBySystem) {
+      if (!(await readAppSettings()).notificationsEnabled) {
+        await cancelFallNotifications(state);
+        return;
+      }
+      // Android already rendered it. Persist the cursor so a later MQTT copy
+      // or foreground transition cannot ring the same reminder again.
+      await notifee.cancelNotification(FALL_NOTIFICATION_ID);
+      if (sequence !== undefined && state.alert_id &&
+          (saved.notified?.alertId !== state.alert_id || saved.notified.sequence < sequence)) {
+        saved.notified = { alertId: state.alert_id, sequence };
+        await save(saved);
+      }
+      return;
+    }
     if (!notify || sequence === undefined || !state.alert_id ||
         (saved.notified?.alertId === state.alert_id && saved.notified.sequence >= sequence)) return;
+    await cancelSystemFallNotification(state);
     if (await displayAlertNotification(text, FALL_NOTIFICATION_ID, notificationAlertData(state))) {
       saved.notified = { alertId: state.alert_id, sequence };
       await save(saved);
@@ -146,7 +168,7 @@ export const prepareFallAcknowledgement = () => enqueue(async saved => {
   saved.legacyDismissed = true;
   await save(saved); // Do not hide the alarm if persistence fails.
   updateUI(saved);
-  await notifee.cancelNotification(FALL_NOTIFICATION_ID);
+  await cancelFallNotifications(state);
   return legacy;
 });
 

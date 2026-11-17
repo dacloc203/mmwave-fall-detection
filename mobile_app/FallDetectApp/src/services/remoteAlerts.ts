@@ -11,9 +11,10 @@ import { openFallNotification, receiveFallAlertState, receiveLegacyFall, restore
 export async function handleRemoteAlert(message: RemoteAlert, background = true) {
   const data = message.data;
   if (data?.version !== undefined && (data.type === 'FALL_ALERT' || data.type === 'FALL_RESOLVED')) {
-    // The coordinator sends data-only messages. A resolved/old reminder must
-    // never pass through the legacy "fall" fallback below.
-    await receiveFallAlertState(data, !background || !message.notification, 'fcm');
+    // Android renders notification+data while quit/background. In foreground
+    // Notifee renders it; data-only bridges remain supported.
+    const displayedBySystem = background && !!message.notification;
+    await receiveFallAlertState(data, !displayedBySystem, 'fcm', displayedBySystem);
     return;
   }
   if (data?.type === 'FALL_RESOLVED') return; // Missing version/ID: no false alarm.
@@ -55,7 +56,7 @@ export function listenForAlertNotifications() {
     }
   });
   // Notifee handles its own presses; Firebase handlers cover OS notifications
-  // from the previous bridge and platforms where those handlers still fire.
+  // from the bridge and platforms where those handlers still fire.
   const unsubscribeFirebasePress = onNotificationOpenedApp(messaging, message => {
     if (isFallNotification(message.data)) void openFallNotification(message.data).catch(warn);
   });
