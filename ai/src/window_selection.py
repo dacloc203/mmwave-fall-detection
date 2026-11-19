@@ -20,14 +20,18 @@ Cách tìm động tác = Power Burst Curve (PBC) của nhóm Amin (Villanova):
      - tìm các window chứa trọn [bắt đầu, kết thúc]; nếu động tác dài hơn mọi window có thể chứa
        (vd nhặt đồ 2 pha, hoặc dính với cử động trước bíp) -> chọn window chồng lấp nhiều nhất
        và in "DUYỆT TAY" để người duyệt quyết định (ghi vào window_overrides.csv).
-     - giữ tối đa 3 window/trial fall (đổi bằng --max-fall-windows 2); ưu tiên chồng lấp sự kiện nhiều nhất,
+     - giữ tối đa 3 window/trial fall (đổi bằng --max-fall-windows); ưu tiên chồng lấp sự kiện nhiều nhất,
        rồi đỉnh PBC gần tâm window nhất, rồi start_frame nhỏ nhất để phá hòa. Không bù thêm window cho đủ số.
        Giới hạn áp dụng SAU override tay, chỉ giữ trong các window người duyệt đã chọn.
        Đây là quy tắc lấy mẫu của project, không phải tham số của bài PBC. Dùng 0 để so sánh không giới hạn.
+  --strict-fall: PBC chỉ tự chọn window chứa trọn sự kiện và có đỉnh trước bíp trong window
+  không vượt 50% đỉnh sự kiện. Trial không có window đạt được đưa vào danh sách duyệt.
   So sánh: --rule sigma = ngưỡng trung vị + 3 x 1.4826 x MAD của đoạn trước bíp (tự đề xuất, không có nguồn
   cùng lĩnh vực; giữ lại để báo cáo so sánh).
 Chọn thủ công: data/processed/person_<id>/window_overrides.csv (trial_id,window_ids,note; khóa theo person_<id> của thư mục chứa file), vd "0;1;2";
 để trống = bỏ cả trial (chỉ có tác dụng với trial fall; override của trial non-fall bị bỏ qua và cảnh báo).
+Tùy chọn riêng từng người: person_<id>/window_selection_config.json với max_fall_windows, strict_fall.
+Các cờ truyền trực tiếp sẽ ghi đè tùy chọn tương ứng của từng người.
 
 Vào : data/processed/trials.csv + windows.csv (từ image_preprocessing.py), <trial>_FULLTRIAL.npy
 Ra  : windows.csv ghi thêm cột: selected (1 = dùng train/val/test; non-fall: mọi window), reason, đỉnh động tác (event_time_sec),
@@ -55,111 +59,19 @@ import matplotlib.pyplot as plt
 
 from signal_processing import FRAME_RATE, WINDOW_SIZE, velocity_axis
 from image_preprocessing import WINDOWS_FILENAME, WINDOW_FIELDS as BASE_FIELDS
+from event_windows import (
+    CUE_SEARCH_SEC, FALL_WINDOW_LIMITS, MAX_FALL_WINDOWS, PRE_CUE_IGNORE_SEC, PRE_CUE_RATIO_WARN,
+    detection_curve, limit_fall_windows, power_burst_curve, pre_cue_ratio, select_event_windows,
+)
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_PROCESSED = PROJECT_DIR / "data" / "processed"
 DEFAULT_FIG_DIR = PROJECT_DIR / "outputs" / "figures" / "window_selection"
 
-# Tìm động tác (PBC - Guendel 2019, mục 3.2)
-DC_HALF_WIDTH = 1             # bỏ bin 0 m/s và 2 bin kề (±0.11 m/s); Guendel bỏ |f| < 20 Hz (~0.12 m/s ở 25 GHz)
-SMOOTH_FRAMES = 5             # trung bình trượt w = 5 mẫu (Guendel, pt. 3.5)
-PBC_THRESHOLD = 0.03          # ngưỡng = min + 3% (max - min) (Guendel, "found empirically")
-CUE_SEARCH_SEC = 5.0          # tìm đỉnh trong 5 s sau bíp (quy trình thu 12 s, bíp ở 4.5 s)
-MAX_FALL_WINDOWS = 3         # giới hạn lấy mẫu của project; cần đánh giá bằng LOSO
-
-# Quy tắc so sánh (--rule sigma, tự đề xuất)
-N_SIGMA = 3.0                 # ngưỡng μ + 3σ
-MAD_TO_SIGMA = 1.4826         # σ = 1.4826 x MAD với phân phối chuẩn (Leys và cộng sự, 2013)
-BASELINE_START_SEC = 1.0      # đoạn tham chiếu = [1 s, bíp)
-
 SELECTION_FIELDS = ["selected", "reason", "event_time_sec", "event_start_sec", "event_end_sec",
                     "threshold", "peak_score"]
 WINDOW_FIELDS = BASE_FIELDS + SELECTION_FIELDS
-
-
-# ---------------------------------------------------------------
-# Tìm động tác và chọn window
-# ---------------------------------------------------------------
-def power_burst_curve(doppler_columns: np.ndarray) -> np.ndarray:
-    """PBC: tổng công suất tuyến tính ngoài dải Doppler thấp theo frame, làm mượt w = 5 mẫu."""
-    center = doppler_columns.shape[1] // 2
-    moving = np.r_[0:center - DC_HALF_WIDTH, center + DC_HALF_WIDTH + 1:doppler_columns.shape[1]]
-    power = doppler_columns[:, moving].sum(axis=1)
-    half = SMOOTH_FRAMES // 2
-    return np.convolve(np.pad(power, half, mode="edge"), np.ones(SMOOTH_FRAMES) / SMOOTH_FRAMES, mode="valid")
-
-
-def detection_curve(pbc, cue_frame, rule):
-    """Đường dùng để phát hiện + ngưỡng của nó.
-
-    pbc  : PBC chuẩn hóa min-max về [0, 1], ngưỡng 0.03 (= min + 3% (max - min)).
-    sigma: PBC theo dB, ngưỡng trung vị + 3 x 1.4826 x MAD của đoạn [1 s, bíp)."""
-    if rule == "pbc":
-        return (pbc - pbc.min()) / max(pbc.max() - pbc.min(), 1e-12), PBC_THRESHOLD
-    curve = 10 * np.log10(pbc + 1e-12)
-    rest = curve[int(BASELINE_START_SEC * FRAME_RATE):cue_frame]
-    mu = float(np.median(rest))
-    return curve, mu + N_SIGMA * MAD_TO_SIGMA * float(np.median(np.abs(rest - mu)))
-
-
-def select_event_windows(curve, threshold, starts, cue_frame):
-    """Trial có bíp động tác -> (window chọn, lý do, thông tin sự kiện).
-
-    Đỉnh = điểm cao nhất trong CUE_SEARCH_SEC sau bíp. Nếu đỉnh <= ngưỡng: không có động tác.
-    Ngược lại động tác = đoạn liên tục quanh đỉnh vượt ngưỡng [bắt đầu, kết thúc];
-    chọn mọi window chứa trọn đoạn đó, không có thì chọn window chồng lấp nhiều nhất."""
-    search_end = min(len(curve), cue_frame + int(CUE_SEARCH_SEC * FRAME_RATE))
-    peak = cue_frame + int(np.argmax(curve[cue_frame:search_end]))
-    info = {"peak": peak, "onset": None, "offset": None, "threshold": threshold, "peak_score": curve[peak]}
-    if curve[peak] <= threshold:
-        return [], {k: "no_event" for k in range(len(starts))}, info
-
-    onset, offset = peak, peak
-    while onset > 0 and curve[onset - 1] > threshold:
-        onset -= 1
-    while offset < len(curve) - 1 and curve[offset + 1] > threshold:
-        offset += 1
-    info.update(onset=onset, offset=offset)
-
-    selected, reasons = [], {}
-    for k, start in enumerate(starts):
-        if start <= onset and offset < start + WINDOW_SIZE:
-            selected.append(k)
-            reasons[k] = "contains_event"
-        elif start <= offset and onset < start + WINDOW_SIZE:
-            reasons[k] = "partial_event"
-        else:
-            reasons[k] = "no_event"
-    if not selected:
-        overlap = [min(offset + 1, start + WINDOW_SIZE) - max(onset, start) for start in starts]
-        selected = [k for k in range(len(starts)) if overlap[k] == max(overlap)]
-        for k in selected:
-            reasons[k] = "max_overlap_event"
-    return selected, reasons, info
-
-
-def limit_fall_windows(selected, starts, info, max_windows=MAX_FALL_WINDOWS):
-    """Giữ tập con tốt nhất; 0 = không giới hạn. Không thay đổi ứng viên PBC/override.
-
-    Ưu tiên độ phủ sự kiện, rồi khoảng cách đỉnh-tâm. Khi PBC không tìm được sự kiện
-    (override tay), giữ thứ tự thời gian; không suy ra sự kiện từ đỉnh dưới ngưỡng.
-    """
-    if max_windows not in (0, 2, 3):
-        raise ValueError("max_windows phải là 0 (không giới hạn), 2 hoặc 3")
-    selected = sorted(set(selected), key=lambda k: (starts[k], k))
-    if max_windows == 0 or len(selected) <= max_windows:
-        return selected
-
-    def rank(k):
-        start = starts[k]
-        if info["onset"] is None:
-            return (0, 0, start, k)
-        overlap = max(0, min(info["offset"] + 1, start + WINDOW_SIZE) - max(info["onset"], start))
-        # Tâm đoạn frame [start, start + WINDOW_SIZE), so cùng đơn vị với peak.
-        distance = abs(start + (WINDOW_SIZE - 1) / 2 - info["peak"])
-        return (-overlap, distance, start, k)
-
-    return sorted(sorted(selected, key=rank)[:max_windows], key=lambda k: (starts[k], k))
+PERSON_CONFIG_FILENAME = "window_selection_config.json"
 
 
 def save_review_figure(doppler_columns, curve, rule, starts, selected, info, search_range, trial_id, label,
@@ -211,7 +123,8 @@ def save_review_figure(doppler_columns, curve, rule, starts, selected, info, sea
 # Xử lý 1 trial
 # ---------------------------------------------------------------
 def process_trial(trial: dict, window_rows: list[dict], processed_dir: Path, overrides: dict,
-                  fig_dir: Path | None, rule: str = "pbc", max_fall_windows: int = MAX_FALL_WINDOWS):
+                  fig_dir: Path | None, rule: str = "pbc", max_fall_windows: int = MAX_FALL_WINDOWS,
+                  strict_fall: bool = False):
     """Ghi cột chọn vào window_rows (các window của trial, đã cắt ở bước 1).
 
     Non-fall: chọn mọi window, không tìm động tác. Fall: PBC tìm cú ngã (hoặc override tay)."""
@@ -239,6 +152,13 @@ def process_trial(trial: dict, window_rows: list[dict], processed_dir: Path, ove
             curve, threshold = detection_curve(pbc, cue_frame, rule)
             selected, reasons, info = select_event_windows(curve, threshold, starts, cue_frame)
             info["auto_reasons"] = reasons.copy()
+            if strict_fall:
+                for k in selected:
+                    if reasons[k] == "contains_event" and pre_cue_ratio(
+                        curve, info["peak"], cue_frame, starts[k]
+                    ) > PRE_CUE_RATIO_WARN:
+                        reasons[k] = "pre_cue_motion"
+                selected = [k for k in selected if reasons[k] == "contains_event"]
         if key in overrides:
             selected = overrides[key]
             invalid = set(selected) - set(range(len(starts)))
@@ -287,6 +207,19 @@ def write_csv(path: Path, rows: list[dict], fieldnames: list[str]):
         writer.writerows(rows)
 
 
+def person_selection_options(processed_dir: Path, person_id: str, args) -> dict:
+    path = processed_dir / f"person_{person_id}" / PERSON_CONFIG_FILENAME
+    config = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    limit = config.get("max_fall_windows", MAX_FALL_WINDOWS)
+    strict = config.get("strict_fall", False)
+    if type(limit) is not int or limit not in FALL_WINDOW_LIMITS or type(strict) is not bool:
+        raise ValueError(f"{path}: max_fall_windows hoặc strict_fall không hợp lệ")
+    return {
+        "max_fall_windows": limit if args.max_fall_windows is None else args.max_fall_windows,
+        "strict_fall": strict and args.rule == "pbc" if args.strict_fall is None else args.strict_fall,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description="Bước 2: lọc window chứa cú ngã (non-fall: chọn mọi window)")
     parser.add_argument("--processed", type=Path, default=DEFAULT_PROCESSED, help="Thư mục dataset (đầu ra bước 1)")
@@ -294,9 +227,13 @@ def main():
     parser.add_argument("--no-figures", action="store_true", help="Không lưu ảnh duyệt")
     parser.add_argument("--rule", choices=("pbc", "sigma"), default="pbc",
                         help="pbc = min + 3%% (max - min) (Guendel/Amin); sigma = μ + 3σ trước bíp (so sánh)")
-    parser.add_argument("--max-fall-windows", type=int, choices=(0, 2, 3), default=MAX_FALL_WINDOWS,
+    parser.add_argument("--max-fall-windows", type=int, choices=FALL_WINDOW_LIMITS,
                         help="Tối đa window/trial fall, kể cả override tay (mặc định 3; 0 = không giới hạn để so sánh)")
+    parser.add_argument("--strict-fall", action=argparse.BooleanOptionalAction,
+                        help="Chỉ tự chọn window chứa trọn cú ngã và có PBC trước bíp không vượt 50%% đỉnh cú ngã")
     args = parser.parse_args()
+    if args.strict_fall and args.rule != "pbc":
+        parser.error("--strict-fall yêu cầu --rule pbc")
 
     processed_dir = args.processed.resolve()
     trials = read_csv_rows(processed_dir / "trials.csv")
@@ -304,6 +241,11 @@ def main():
     if not trials or not windows:
         raise FileNotFoundError(f"Thiếu trials.csv / {WINDOWS_FILENAME} trong {processed_dir}"
                                 " - chạy image_preprocessing.py trước")
+    persons = sorted({t["person_id"] for t in trials})
+    default_options = {"max_fall_windows": MAX_FALL_WINDOWS if args.max_fall_windows is None else args.max_fall_windows,
+                       "strict_fall": bool(args.strict_fall)}
+    person_options = {person: person_selection_options(processed_dir, person, args) for person in persons}
+    different_options = {person: options for person, options in person_options.items() if options != default_options}
     windows_by_trial = {}
     for r in windows:
         windows_by_trial.setdefault((r["person_id"], r["trial_id"]), []).append(r)
@@ -312,7 +254,7 @@ def main():
         fig_dir.mkdir(parents=True, exist_ok=True)
 
     overrides = {}
-    for person_id in sorted({t["person_id"] for t in trials}):
+    for person_id in persons:
         for r in read_csv_rows(processed_dir / f"person_{person_id}" / "window_overrides.csv"):
             key = (person_id, r["trial_id"].strip())
             if key in overrides:
@@ -326,13 +268,17 @@ def main():
         print(f"[CẢNH BÁO] person_{person_id}/window_overrides.csv: '{trial_id}' là non-fall -> override bị bỏ qua (non-fall chọn mọi window)")
         del overrides[(person_id, trial_id)]
     print(f"{len(trials)} trial | {len(overrides) - len(unknown)} trial chọn window thủ công | quy tắc: {args.rule}"
-          f" | tối đa window/fall: {args.max_fall_windows or 'không giới hạn'}")
+          f" | tối đa window/fall mặc định: {default_options['max_fall_windows'] or 'không giới hạn'}")
+    for person, options in different_options.items():
+        print(f"  Person {person}: tối đa {options['max_fall_windows'] or 'không giới hạn'} window/fall"
+              f" | strict-fall: {options['strict_fall']}")
 
     all_rows, to_review, figure_failures, limited_trials = [], [], [], []
     for i, trial in enumerate(trials, 1):
         rows = windows_by_trial.get((trial["person_id"], trial["trial_id"]), [])
+        options = person_options[trial["person_id"]]
         info, selected = process_trial(trial, rows, processed_dir, overrides, fig_dir, args.rule,
-                                       args.max_fall_windows)
+                                       **options)
         if info.get("limited_windows"):
             limited_trials.append(f"p{trial['person_id']}/{trial['trial_id']}")
         if "figure_error" in info:
@@ -348,7 +294,11 @@ def main():
         else:
             event = "fall không có bíp"
         auto = set(info["auto_reasons"].values())
-        needs_review = trial.get("label") == "fall" and (trial["person_id"], trial["trial_id"]) not in overrides and ("max_overlap_event" in auto or auto <= {"no_event", "no_cue"})
+        needs_review = (
+            trial.get("label") == "fall"
+            and (trial["person_id"], trial["trial_id"]) not in overrides
+            and ((options["strict_fall"] and not selected) or "max_overlap_event" in auto or auto <= {"no_event", "no_cue"})
+        )
         if needs_review:
             to_review.append(f"p{trial['person_id']}/{trial['trial_id']}")
         flag = "  <-- DUYỆT TAY" if needs_review else ""
@@ -361,7 +311,7 @@ def main():
     fall_counts = Counter(sum(int(r["selected"]) for r in windows_by_trial.get(
         (t["person_id"], t["trial_id"]), [])) for t in trials if t.get("label") == "fall")
     selection_manifest = {
-        "rule": args.rule, "max_fall_windows": args.max_fall_windows,
+        "rule": args.rule, "max_fall_windows": default_options["max_fall_windows"],
         "ranking": "event_overlap_desc,peak_center_distance_asc,start_frame_asc",
         "limit_after_manual_overrides": True,
         "selected_windows": {label: sum(int(r["selected"]) for r in all_rows if r["label"] == label)
@@ -369,6 +319,14 @@ def main():
         "fall_trial_window_counts": dict(sorted(fall_counts.items())),
         "limited_trials": limited_trials, "review_trials": to_review,
     }
+    if different_options:
+        selection_manifest["per_person"] = different_options
+    if any(options["strict_fall"] for options in person_options.values()):
+        selection_manifest["strict_fall"] = {
+            "enabled_by_default": default_options["strict_fall"],
+            "require_full_event": True, "max_pre_cue_ratio": PRE_CUE_RATIO_WARN,
+            "ignore_initial_seconds": PRE_CUE_IGNORE_SEC,
+        }
     (processed_dir / "window_selection.json").write_text(
         json.dumps(selection_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 

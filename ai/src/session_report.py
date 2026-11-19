@@ -1,5 +1,5 @@
 """
-Kiểm tra chất lượng một đợt thu: fall/trial cũ 12 s, non-fall mới liên tục 30 s.
+Kiểm tra chất lượng một đợt thu: fall 12 s, non-fall 12/30/60 s.
 
 Thời điểm động tác dùng CÙNG tiêu chí với window_selection.py (Power Burst Curve, ngưỡng min + 3% (max - min)),
 nên "số window chứa động tác" và cờ "cần duyệt tay" ở đây khớp với bước chọn window.
@@ -12,7 +12,7 @@ Với mỗi trial:
   - dominant_slice: lát khoảng cách có công suất chuyển động lớn nhất quanh đỉnh (đa dạng vị trí?)
   - neg_fraction: tỉ lệ công suất ở vận tốc âm quanh đỉnh (âm = tiến lại gần radar; đa dạng hướng?)
   - windows_with_event: số window 6.4 s chứa trọn động tác (bước 1 s cho trial cũ/fall)
-Non-fall 30 s: bước 3 s; phân tích liên tục, không tìm một sự kiện theo bíp.
+Non-fall 30/60 s: bước 3.2 s và phân tích chuyển động liên tục.
 Walking/ADL liên tục: tỉ lệ thời gian thấy chuyển động, tỉ lệ công suất theo lát khoảng cách.
 Kèm cờ cảnh báo và ảnh tổng hợp mỗi loại hoạt động (outputs/figures/session_report/<person>/).
 Các ngưỡng cờ (PRE_CUE_RATIO_WARN, MIN_PEAK_DB, SEEN_DB, MIN_SEEN_FRACTION) là tự chọn, chỉ để
@@ -37,7 +37,8 @@ import matplotlib.pyplot as plt
 
 from signal_processing import (load_iq_frames, remove_dc, fft_per_frame, velocity_axis,
                                N_FFT, FRAME_RATE, WINDOW_SIZE, STRIDE)
-from window_selection import power_burst_curve, detection_curve, select_event_windows, DC_HALF_WIDTH
+from event_windows import (power_burst_curve, detection_curve, select_event_windows, pre_cue_ratio,
+                           DC_HALF_WIDTH, PRE_CUE_IGNORE_SEC, PRE_CUE_RATIO_WARN)
 from recording_policy import is_long_nonfall, trial_duration_sec, trial_stride_frames
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -49,7 +50,6 @@ MOVING_BINS = [i for i in range(N_FFT) if abs(i - N_FFT // 2) > DC_HALF_WIDTH]  
 AROUND_PEAK = int(1.5 * FRAME_RATE)     # đo vị trí/hướng trong ±1.5 s quanh đỉnh (tự chọn)
 
 # Ngưỡng cờ cảnh báo (tự chọn, chỉ để nhắc xem lại ảnh)
-PRE_CUE_RATIO_WARN = 0.5     # cử động trước bíp > 50% đỉnh động tác -> không đứng yên
 MIN_PEAK_DB = 15.0           # động tác quá mờ
 SEEN_DB = 10.0               # walking: frame "thấy người" khi có bin vượt nền nhiễu > 10 dB
 MIN_SEEN_FRACTION = 0.6      # walking mất dấu nhiều
@@ -89,11 +89,10 @@ def analyse_event_trial(power, summed, ranges, cue_sec, stride=STRIDE):
     moving_power = power[lo:hi][:, MOVING_BINS, :]                       # (t, F', B)
     slice_power = moving_power.sum(axis=(0, 1))
     velocity_power = moving_power.sum(axis=(0, 2))
-    pre = curve[int(0.5 * FRAME_RATE):cue]                              # bỏ 0.5 s đầu (bíp bắt đầu)
     return {
         "onset_s": onset / FRAME_RATE, "peak_s": peak / FRAME_RATE, "end_s": end / FRAME_RATE,
         "reaction_s": onset / FRAME_RATE - cue_sec, "duration_s": (end - onset) / FRAME_RATE,
-        "pre_cue_ratio": pre.max() / (curve[peak] + 1e-9) if len(pre) else np.nan,
+        "pre_cue_ratio": pre_cue_ratio(curve, peak, cue) if cue > int(PRE_CUE_IGNORE_SEC * FRAME_RATE) else np.nan,
         "peak_db": excess_db(summed)[lo:hi][:, MOVING_BINS].max(),
         "dominant_slice_m": ranges[int(np.argmax(slice_power))],
         "neg_fraction": velocity_power[VELOCITIES[MOVING_BINS] < 0].sum() / (velocity_power.sum() + 1e-9),

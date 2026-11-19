@@ -30,6 +30,7 @@ ai/data/processed/*
 ai/data/processed/person_*/*
 !ai/data/processed/person_*/exclude.csv
 !ai/data/processed/person_*/window_overrides.csv
+!ai/data/processed/person_*/window_selection_config.json
 # Chia sẻ ảnh đầu vào model để PC khác pull về train trực tiếp.
 # PNG, phổ FULLTRIAL và log tạm vẫn chỉ lưu trên máy tạo dữ liệu.
 !ai/data/processed/person_*/*/

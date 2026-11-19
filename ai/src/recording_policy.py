@@ -3,8 +3,9 @@ import math
 
 
 FALL_RECORD_SEC = 12.0
-NONFALL_RECORD_SEC = 30.0
-NONFALL_STRIDE_SEC = 3.0
+LONG_NONFALL_DURATIONS_SEC = (30, 60)
+NONFALL_DURATIONS_SEC = (12, *LONG_NONFALL_DURATIONS_SEC)
+LONG_NONFALL_STRIDE_SEC = 3.2
 
 
 def trial_duration_sec(trial: dict, n_frames: int, frame_rate: float) -> float:
@@ -20,13 +21,15 @@ def trial_duration_sec(trial: dict, n_frames: int, frame_rate: float) -> float:
 
 
 def is_long_nonfall(trial: dict, n_frames: int, frame_rate: float) -> bool:
-    """Nhận diện bản ghi non-fall 30 s; dung sai cho metadata cũ chỉ có số frame."""
-    return trial.get("label") == "non-fall" and math.isclose(
-        trial_duration_sec(trial, n_frames, frame_rate), NONFALL_RECORD_SEC, abs_tol=0.5)
+    """Nhận diện bản ghi non-fall 30/60 s, có dung sai khi suy ra từ số frame."""
+    if trial.get("label") != "non-fall":
+        return False
+    duration = trial_duration_sec(trial, n_frames, frame_rate)
+    return any(math.isclose(duration, option, abs_tol=0.5) for option in LONG_NONFALL_DURATIONS_SEC)
 
 
 def trial_stride_frames(trial: dict, n_frames: int, frame_rate: float, default_stride: int) -> int:
-    """Trial cũ/fall giữ bước cũ; chỉ non-fall 30 s dùng bước 3 s."""
+    """Dùng bước 3.2 s cho non-fall 30/60 s, bước mặc định cho các trial còn lại."""
     if is_long_nonfall(trial, n_frames, frame_rate):
-        return int(round(NONFALL_STRIDE_SEC * frame_rate))
+        return int(round(LONG_NONFALL_STRIDE_SEC * frame_rate))
     return default_stride

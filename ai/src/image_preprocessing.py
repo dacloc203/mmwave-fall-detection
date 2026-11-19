@@ -4,7 +4,7 @@ Bước 1 - Tạo spectrogram từ dữ liệu thô (.h5) và cắt MỌI window
 Với mỗi trial trong data/raw/person_<id>/metadata.csv:
   DSP (signal_processing.py): DC removal -> FFT theo sweep -> năng lượng -> cộng 3 range bin
   -> ma trận năng lượng Doppler (n_frames x 64 bin vận tốc).
-  Window luôn 64 frame (6.4 s). Trial cũ/fall: bước 1 s; non-fall 30 s: bước 3 s (~8 window).
+  Window luôn 64 frame (6.4 s). Fall và non-fall 12 s: bước 1 s; non-fall 30/60 s: bước 3.2 s.
   start_frame = window_id x stride; --stride-sec 0.5 để cắt lưới 0.5 s vào thư mục riêng.
   Mỗi window: dB -> cắt percentile 1-99% -> min-max về [0, 1] -> resize 224x224 -> .npy (train) + .png (xem).
 
@@ -13,7 +13,7 @@ quy trình cũ (metadata không có cột action_cue_sec). data/raw/ chỉ chứ
 
 Đầu ra (data/processed/):
   - person_<id>/<trial>/<trial>_FULLTRIAL.npy/.png : năng lượng Doppler toàn trial (n_frames x 64) + ảnh xem
-  - person_<id>/<trial>/<trial>_spec_00kk.npy/.png : mọi window (6/trial 12 s, 8/trial 30 s)
+  - person_<id>/<trial>/<trial>_spec_00kk.npy/.png : mọi window (6, 8, 17 cho trial 12, 30, 60 s đủ frame)
   - trials.csv  : 1 dòng/trial: nhãn, thời điểm bíp, đường dẫn FULLTRIAL
   - windows.csv : 1 dòng/window; bước 2 bổ sung selected cho các window mới
 
@@ -175,7 +175,7 @@ def main():
     parser.add_argument("--persons", nargs="+", default=None, help="Chỉ xử lý các person_id này (mặc định: tất cả)")
     parser.add_argument("--stride-sec", type=float, choices=(0.5, 1.0), default=None,
                         help="Ghi đè stride cho mọi trial vào --out riêng; mặc định tự chọn: "
-                             "non-fall 30 s dùng 3 s, trial cũ/fall dùng 1 s")
+                             "non-fall 30/60 s dùng 3.2 s, fall và non-fall 12 s dùng 1 s")
     args = parser.parse_args()
 
     out_dir = args.out.resolve()

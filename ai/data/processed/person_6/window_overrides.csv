@@ -1,0 +1,22 @@
+trial_id,window_ids,note
+fall_standing_forward_001,4;5,Loc doan cu dong manh truoc bip; dinh nga 5.7 s
+fall_standing_side_003,3;4,Giu cum Doppler nga quanh 4.8-6.2 s
+fall_sitting_side_004,3;4,Giu cum Doppler nga quanh 6.1-8.3 s; bo duoi PBC yeu
+fall_sitting_side_005,3;4,Giu cum nga quanh 6.0-8.7 s; tranh cu dong muon gan 11 s
+fall_sitting_side_007,3;4,Giu cum nga quanh 4.6-8.5 s; tranh cu dong dau trial
+fall_sitting_forward_007,2;3;4;5,
+fall_sitting_forward_009,2;3;4;5,
+fall_sitting_side_001,2;3;4,
+fall_standing_backward_002,2;3;4,
+fall_standing_backward_003,4;5,
+fall_standing_backward_005,3;4,
+fall_standing_backward_006,3;4,
+fall_standing_backward_008,3;4;5,
+fall_standing_backward_009,2;3;4,
+fall_standing_backward_010,3;4;5,
+fall_standing_backward_011,3;4,
+fall_standing_side_002,3;4;5,
+fall_standing_side_004,1;2;3,
+fall_standing_side_008,3;4,
+fall_standing_side_009,2;3;4,
+fall_standing_side_010,3;4,
