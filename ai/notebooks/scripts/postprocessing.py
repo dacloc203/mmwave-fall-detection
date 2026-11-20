@@ -44,8 +44,9 @@ class Bundle:
     source_hashes: dict
 
 
-def load_bundle(root, out="loso_p5_full", experiment="radar_specaug", seeds=(0,), dataset="processed"):
-    """Read metadata and VALIDATION probabilities only; reject stale logs."""
+def load_bundle(root, out="loso_p5_full", experiment="radar_specaug", seeds=(0,), dataset="processed",
+                *, person_ids=None):
+    """Read metadata and validation probabilities for a dataset or a retained cohort."""
     root = Path(root).resolve()
     processed, logs = root / "ai/data" / dataset, root / "ai/outputs/logs" / out
     seeds = tuple(seeds)
@@ -57,6 +58,11 @@ def load_bundle(root, out="loso_p5_full", experiment="radar_specaug", seeds=(0,)
     if frame_rate <= 0 or window_sec <= 0:
         raise ValueError("Invalid dataset timing")
     windows = pd.read_csv(paths[0])
+    if person_ids is not None:
+        cohort = set(person_ids)
+        if not cohort or not cohort.issubset(windows.person_id):
+            raise ValueError("Cohort must contain known person IDs")
+        windows = windows[windows.person_id.isin(cohort)].copy()
     windows["trial_id"] = "p" + windows.person_id.astype(str) + "_" + windows.trial_id
     if not windows.label.isin(["fall", "non-fall"]).all() or not windows.selected.isin([0, 1]).all():
         raise ValueError("Invalid dataset labels or selection flags")

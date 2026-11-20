@@ -3,7 +3,7 @@ Huấn luyện MobileNetV2 phát hiện ngã (fall / non-fall) trên spectrogram
 
 Hai cấu hình (cùng cách chọn window: fall = chỉ window chứa cú ngã, non-fall = mọi window; xem window_selection.py):
   baseline    : MobileNetV2 pretrained (ImageNet), mặc định fine-tune 1 module cuối + classifier, không tăng cường dữ liệu
-  radar_specaug : như trên + RadarSpecAugment (She, Lou, Ye, IEEE Sensors Letters 2021): time shift + frequency disturbance + frequency shift
+  radar_specaug : như trên + frequency disturbance và frequency shift từ RadarSpecAugment (She, Lou, Ye, IEEE Sensors Letters 2021)
 
 Đánh giá: CV 5 fold theo trial (StratifiedGroupKFold) hoặc LOSO (mỗi fold test một người).
 20% trial train làm validation để dừng sớm; kết quả gồm chỉ số theo window (window được chọn của trial

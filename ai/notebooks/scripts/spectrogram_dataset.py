@@ -8,7 +8,7 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset
 
-from radar_augmentation import AUGMENTATIONS, NATIVE_SIZE
+from radar_augmentation import AUGMENTATIONS
 
 DEFAULT_PROCESSED_DIR = Path(__file__).resolve().parents[2] / "data" / "processed"
 WINDOW_SEC = 6.4
@@ -63,24 +63,6 @@ def selected_predictions(stream_probs: pd.DataFrame, selected: pd.DataFrame) -> 
     return stream_probs.merge(selected[["trial_id", "window_id"]], on=["trial_id", "window_id"])
 
 
-def fall_time_shift_bounds(row) -> tuple[int, int] | None:
-    """Khoảng dịch hợp lệ trên lưới thời gian gốc; non-fall không cần giới hạn theo PBC.
-
-    Fall thiếu mốc hoặc đã bị cắt khoảng PBC: bỏ riêng time shift, vẫn dùng hai phép vận tốc.
-    Mốc PBC là ước lượng, nên vẫn cần duyệt ảnh augmentation khi đánh giá dữ liệu.
-    """
-    if row["label_id"] != 1:
-        return None
-    try:
-        start = float(row.get("event_start_sec", np.nan)) * FRAME_RATE - float(row["start_frame"])
-        end = float(row.get("event_end_sec", np.nan)) * FRAME_RATE - float(row["start_frame"])
-    except (TypeError, ValueError, KeyError):
-        return (0, 0)
-    if not np.isfinite([start, end]).all() or start < -1e-6 or end > NATIVE_SIZE + 1e-6 or end <= start:
-        return (0, 0)
-    return (int(np.ceil(-start - 1e-6)), int(np.floor(NATIVE_SIZE - end + 1e-6)))
-
-
 class SpectrogramDataset(Dataset):
     """Ảnh .npy xám [0,1] 224x224 -> 3 kênh, chuẩn hóa ImageNet. augmentation (tên trong AUGMENTATIONS) chỉ dùng cho tập train."""
 
@@ -96,6 +78,6 @@ class SpectrogramDataset(Dataset):
         row = self.frame.iloc[index]
         image = np.load(row["npy_file"]).astype(np.float32)
         if self.augment:
-            image = self.augment(image, self.rng, time_bounds=fall_time_shift_bounds(row))
+            image = self.augment(image, self.rng)
         x = torch.from_numpy(np.ascontiguousarray(image)).unsqueeze(0).repeat(3, 1, 1)
         return (x - IMAGENET_MEAN) / IMAGENET_STD, torch.tensor(row["label_id"], dtype=torch.long)

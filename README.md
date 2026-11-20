@@ -43,9 +43,9 @@ Tiền xử lý/chọn window sẽ cập nhật dataset; chỉ chạy khi chủ 
 Các chỉ số báo động trong `summary*.json` dùng cùng `EventAlarm` với notebook và Pi.
 Dùng `--out-name` mới nếu đổi split của một bộ kết quả, kể cả khi dùng `--overwrite`.
 
-Code train hiện có thêm time shift trong RadarSpecAugment. Các checkpoint lịch sử
-chưa lưu `augmentation_policy`; không dùng kết quả cũ để kết luận hiệu quả của
-phép time shift mới. Checkpoint được train lại bằng code hiện tại sẽ lưu policy này.
+Cấu hình `radar_specaug` dùng hai phép Doppler từ RadarSpecAugment là
+`frequency disturbance` và `frequency shift`, như các lần huấn luyện lịch sử.
+Checkpoint mới lưu tham số của hai phép trong `augmentation_policy`.
 
 Window dài 6.4 s. Fall thu 12 s và dùng stride 1 s. Sau khi chọn hoạt động
 non-fall, chọn thời lượng thu 12, 30 hoặc 60 s. Bước tiền xử lý mặc định dùng
