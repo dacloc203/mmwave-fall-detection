@@ -8,7 +8,7 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset
 
-from radar_augmentation import AUGMENTATIONS
+from radar_augmentation import AUGMENTATIONS, NATIVE_SIZE
 
 DEFAULT_PROCESSED_DIR = Path(__file__).resolve().parents[2] / "data" / "processed"
 WINDOW_SEC = 6.4
@@ -63,6 +63,21 @@ def selected_predictions(stream_probs: pd.DataFrame, selected: pd.DataFrame) -> 
     return stream_probs.merge(selected[["trial_id", "window_id"]], on=["trial_id", "window_id"])
 
 
+def fall_time_shift_bounds(row) -> tuple[int, int] | None:
+    """Tính khoảng dịch giữ đoạn PBC trong ảnh. Fall thiếu mốc hợp lệ có khoảng dịch (0, 0)."""
+    if row["label_id"] != 1:
+        return None
+    try:
+        start_frame = float(row["start_frame"])
+        start = float(row["event_start_sec"]) * FRAME_RATE - start_frame
+        end = float(row["event_end_sec"]) * FRAME_RATE - start_frame
+    except (TypeError, ValueError, KeyError):
+        return (0, 0)
+    if not np.isfinite([start, end]).all() or start < -1e-6 or end > NATIVE_SIZE + 1e-6 or end <= start:
+        return (0, 0)
+    return (int(np.ceil(-start - 1e-6)), int(np.floor(NATIVE_SIZE - end + 1e-6)))
+
+
 class SpectrogramDataset(Dataset):
     """Ảnh .npy xám [0,1] 224x224 -> 3 kênh, chuẩn hóa ImageNet. augmentation (tên trong AUGMENTATIONS) chỉ dùng cho tập train."""
 
@@ -78,6 +93,6 @@ class SpectrogramDataset(Dataset):
         row = self.frame.iloc[index]
         image = np.load(row["npy_file"]).astype(np.float32)
         if self.augment:
-            image = self.augment(image, self.rng)
+            image = self.augment(image, self.rng, time_bounds=fall_time_shift_bounds(row))
         x = torch.from_numpy(np.ascontiguousarray(image)).unsqueeze(0).repeat(3, 1, 1)
         return (x - IMAGENET_MEAN) / IMAGENET_STD, torch.tensor(row["label_id"], dtype=torch.long)
