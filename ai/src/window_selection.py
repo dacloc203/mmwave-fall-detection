@@ -30,8 +30,9 @@ Cách tìm động tác = Power Burst Curve (PBC) của nhóm Amin (Villanova):
   cùng lĩnh vực; giữ lại để báo cáo so sánh).
 Chọn thủ công: data/processed/person_<id>/window_overrides.csv (trial_id,window_ids,note; khóa theo person_<id> của thư mục chứa file), vd "0;1;2";
 để trống = bỏ cả trial (chỉ có tác dụng với trial fall; override của trial non-fall bị bỏ qua và cảnh báo).
+Cột tùy chọn max_fall_windows trên dòng override đặt giới hạn riêng cho trial đó. Ô trống dùng giới hạn của người thu.
 Tùy chọn riêng từng người: person_<id>/window_selection_config.json với max_fall_windows, strict_fall.
-Các cờ truyền trực tiếp sẽ ghi đè tùy chọn tương ứng của từng người.
+Các cờ truyền trực tiếp sẽ ghi đè tùy chọn tương ứng của từng người và trial.
 
 Vào : data/processed/trials.csv + windows.csv (từ image_preprocessing.py), <trial>_FULLTRIAL.npy
 Ra  : windows.csv ghi thêm cột: selected (1 = dùng train/val/test; non-fall: mọi window), reason, đỉnh động tác (event_time_sec),
@@ -254,12 +255,20 @@ def main():
         fig_dir.mkdir(parents=True, exist_ok=True)
 
     overrides = {}
+    override_limits = {}
     for person_id in persons:
         for r in read_csv_rows(processed_dir / f"person_{person_id}" / "window_overrides.csv"):
             key = (person_id, r["trial_id"].strip())
             if key in overrides:
                 print(f"[CẢNH BÁO] person_{person_id}/window_overrides.csv: trùng trial '{key[1]}', dùng dòng cuối")
             overrides[key] = [int(x) for x in (r.get("window_ids") or "").split(";") if x.strip()]
+            limit = (r.get("max_fall_windows") or "").strip()
+            if limit:
+                if limit not in tuple(map(str, FALL_WINDOW_LIMITS)):
+                    parser.error(f"person_{person_id}/{key[1]}: max_fall_windows phải là 0, 2, 3 hoặc 4")
+                override_limits[key] = int(limit)
+            else:
+                override_limits.pop(key, None)
     unknown = sorted(set(overrides) - {(t["person_id"], t["trial_id"]) for t in trials})
     for person_id, trial_id in unknown:
         print(f"[CẢNH BÁO] person_{person_id}/window_overrides.csv: không có trial '{trial_id}' (gõ sai tên hoặc trial đã bị exclude)")
@@ -267,6 +276,10 @@ def main():
     for person_id, trial_id in sorted(set(overrides) & nonfall_keys):
         print(f"[CẢNH BÁO] person_{person_id}/window_overrides.csv: '{trial_id}' là non-fall -> override bị bỏ qua (non-fall chọn mọi window)")
         del overrides[(person_id, trial_id)]
+    active_overrides = set(overrides) - set(unknown)
+    override_limits = {key: value for key, value in override_limits.items() if key in active_overrides}
+    if args.max_fall_windows is not None:
+        override_limits = {}
     print(f"{len(trials)} trial | {len(overrides) - len(unknown)} trial chọn window thủ công | quy tắc: {args.rule}"
           f" | tối đa window/fall mặc định: {default_options['max_fall_windows'] or 'không giới hạn'}")
     for person, options in different_options.items():
@@ -275,10 +288,12 @@ def main():
 
     all_rows, to_review, figure_failures, limited_trials = [], [], [], []
     for i, trial in enumerate(trials, 1):
-        rows = windows_by_trial.get((trial["person_id"], trial["trial_id"]), [])
+        key = (trial["person_id"], trial["trial_id"])
+        rows = windows_by_trial.get(key, [])
         options = person_options[trial["person_id"]]
         info, selected = process_trial(trial, rows, processed_dir, overrides, fig_dir, args.rule,
-                                       **options)
+                                       max_fall_windows=override_limits.get(key, options["max_fall_windows"]),
+                                       strict_fall=options["strict_fall"])
         if info.get("limited_windows"):
             limited_trials.append(f"p{trial['person_id']}/{trial['trial_id']}")
         if "figure_error" in info:
@@ -321,6 +336,10 @@ def main():
     }
     if different_options:
         selection_manifest["per_person"] = different_options
+    if override_limits:
+        selection_manifest["override_max_fall_windows"] = {
+            f"p{person_id}/{trial_id}": limit for (person_id, trial_id), limit in sorted(override_limits.items())
+        }
     if any(options["strict_fall"] for options in person_options.values()):
         selection_manifest["strict_fall"] = {
             "enabled_by_default": default_options["strict_fall"],
