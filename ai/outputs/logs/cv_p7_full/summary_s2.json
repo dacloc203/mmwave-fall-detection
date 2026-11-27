@@ -1,0 +1,28 @@
+{
+  "baseline": {
+    "accuracy": "0.913 ± 0.036",
+    "precision": "0.891 ± 0.055",
+    "recall": "0.827 ± 0.054",
+    "f1": "0.858 ± 0.054",
+    "fall_detected": 299,
+    "n_fall_trials": 365,
+    "fall_detection_rate": 0.8191780821917808,
+    "median_latency_sec": 2.9000000000000004,
+    "nonfall_trials_with_alarm": 16,
+    "n_nonfall_trials": 314,
+    "falls_with_early_alarm": 0
+  },
+  "radar_specaug": {
+    "accuracy": "0.951 ± 0.026",
+    "precision": "0.934 ± 0.050",
+    "recall": "0.911 ± 0.030",
+    "f1": "0.922 ± 0.037",
+    "fall_detected": 327,
+    "n_fall_trials": 365,
+    "fall_detection_rate": 0.8958904109589041,
+    "median_latency_sec": 2.7,
+    "nonfall_trials_with_alarm": 15,
+    "n_nonfall_trials": 314,
+    "falls_with_early_alarm": 0
+  }
+}
