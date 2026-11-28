@@ -78,6 +78,23 @@ STREAM_TIMEOUT = 5.0 # Khong co byte UART trong khoang nay -> ket noi lai.
 PWR_EN_SIM = 23
 SIM_POWER_ON_DELAY = 15.0      # Giay cho modem khoi dong sau khi enable. Chinh theo module.
 SIM_POWER_HOLD_SECONDS = 60.0  # call_sms: giu nguon them sau khi Wi-Fi tro lai.
+# Tat nguon toi thieu truoc khi bat lai: C4 1000uF + dien tro xa 2.2k (tau ~2.2s)
+# can ~11s de ve 0V. Neu VCC_SIM con dien du, bo SIM KHONG tu khoi dong.
+# Ap dung ca luc chuong trinh vua chay (lan chay truoc co the vua tat modem).
+SIM_POWER_OFF_MIN_SECONDS = 15.0
+# Che do internet: sau SIM_POWER_ON_DELAY, gui AT toi da SIM_AT_TIMEOUT giay.
+# Khong co OK -> tat nguon, cho SIM_POWER_OFF_MIN_SECONDS, bat lai.
+# Sau SIM_POWER_RETRY_LIMIT lan loi lien tiep: cho SIM_POWER_RETRY_BACKOFF roi thu tiep.
+SIM_AT_TIMEOUT = 20.0
+SIM_POWER_RETRY_LIMIT = 3
+SIM_POWER_RETRY_BACKOFF = 120.0
+# PPP da start nhung chua co duong toi broker qua ppp-sim trong khoang nay
+# -> coi modem bi treo: dung PPP, tat/bat lai nguon modem.
+SIM_PPP_STALL_SECONDS = 120.0
+# Khi modem TAT nguon, chuyen GPIO14 (TX) / GPIO15 (RX) sang input pull-down
+# de Pi khong cap nguoc dien vao VCC_SIM qua UART (do duoc ~0.6V). Tra ve UART
+# (TXD0/RXD0) truoc khi gui AT/PPP. Can user thuoc nhom gpio (khong can sudo).
+SIM_UART_ISOLATE = True
 SIM_PORT = "/dev/serial0"
 SIM_BAUD = int(os.environ.get("SIM_BAUD", "115200"))  # Vi du; xac nhan theo modem.
 SIM_PHONE = os.environ.get("SIM_PHONE", "") #dùng thêm 2 lệnh: export SIM_PHONE="+84912345678"  export SIM_BAUD="115200"

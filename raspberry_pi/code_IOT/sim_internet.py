@@ -1,6 +1,9 @@
 """Internet A7680C qua PPP trên UART; PWR_EN_SIM (BCM23) HIGH khi cần SIM.
 Worker chỉ YÊU CẦU nguồn; main đọc sim_power_requested() và ghi GPIO.
-Thứ tự: bật nguồn -> chờ SIM_POWER_ON_DELAY -> start PPP; stop PPP -> tắt nguồn.
+Bật:  tắt đủ SIM_POWER_OFF_MIN_SECONDS -> PWR_EN_SIM HIGH -> chờ SIM_POWER_ON_DELAY
+      -> bật UART -> AT có OK -> start PPP. Không có OK -> tắt/bật lại nguồn.
+Tắt:  stop PPP -> cách ly UART (GPIO14/15 input) -> PWR_EN_SIM LOW.
+PPP chạy mà không có đường tới broker quá SIM_PPP_STALL_SECONDS -> khởi động lại modem.
 
 Cài setup_sim_ppp.py một lần trước khi chạy. Chỉ bật SIM_MODE='internet'.
 PPP và SimAlertWorker KHÔNG được cùng mở /dev/serial0.
@@ -22,9 +25,11 @@ import subprocess
 import threading
 import time
 from . import config
+from .sim_modem import ATModem, ModemError
 
 LOG = logging.getLogger('pi-fall.sim-internet')
 SERVICE = 'pi-sim-ppp.service'
+PINCTRL = '/usr/bin/pinctrl'
 PPP_INTERFACE = 'ppp-sim'
 RETRY_SECONDS = 10.0
 PROBE_SECONDS = 3.0
@@ -195,6 +200,15 @@ class SimInternetWorker(threading.Thread):
         self.probe_failures = 0
         self.power_requested = False  # Main đọc để ghi PWR_EN_SIM.
         self.power_on_at = None
+        # Nguồn modem: phải tắt đủ lâu (tụ VCC_SIM xả về 0V) thì bo SIM mới tự khởi động.
+        self.off_since = None  # Gán ở step đầu tiên: main vừa khởi tạo GPIO23 = LOW.
+        self.off_hold = config.SIM_POWER_OFF_MIN_SECONDS
+        self.off_wait_logged = False
+        self.modem_ready = False  # True sau khi modem trả lời AT trong phiên nguồn này.
+        self.power_failures = 0   # Số lần liên tiếp modem không lên / PPP treo.
+        self.uart_enabled = None  # None: chưa biết trạng thái chân GPIO14/15.
+        self.ppp_started_at = None
+        self.last_sim_ok = float('-inf')
 
     def sim_power_requested(self):
         with self.lock:
@@ -207,11 +221,103 @@ class SimInternetWorker(threading.Thread):
             self.power_requested = on
         if on:
             self.power_on_at = now
-            LOG.info('Cần SIM: yêu cầu PWR_EN_SIM HIGH; chờ modem khởi động %.0fs rồi mới quay số PPP.',
+            self.modem_ready = False
+            LOG.info('Cần SIM: PWR_EN_SIM HIGH; chờ modem khởi động %.0fs rồi kiểm tra AT.',
                      config.SIM_POWER_ON_DELAY)
         else:
             self.power_on_at = None
-            LOG.info('PPP đã dừng: yêu cầu PWR_EN_SIM LOW.')
+            self.modem_ready = False
+            self.off_since = now
+            self.off_hold = config.SIM_POWER_OFF_MIN_SECONDS
+            self.off_wait_logged = False
+            LOG.info('PWR_EN_SIM LOW: tắt nguồn modem.')
+
+    def _set_uart(self, enabled):
+        """Cách ly UART khi modem tắt để Pi không cấp ngược điện vào VCC_SIM.
+        enabled=True: GPIO14/15 về TXD0/RXD0. False: input pull-down (mức 0V).
+        """
+        if not config.SIM_UART_ISOLATE or self.uart_enabled == enabled:
+            return
+        commands = ([[PINCTRL, 'set', '14', 'a0', 'pn'], [PINCTRL, 'set', '15', 'a0', 'pu']]
+                    if enabled else [[PINCTRL, 'set', '14,15', 'ip', 'pd']])
+        try:
+            for command in commands:
+                run_command(command, timeout=3)
+            LOG.info('UART GPIO14/15: %s', 'bật lại TXD0/RXD0' if enabled
+                     else 'cách ly (input pull-down) khi modem tắt nguồn')
+        except (OSError, subprocess.SubprocessError) as exc:
+            detail = (getattr(exc, 'stderr', None) or str(exc)).strip()
+            LOG.error('Không đổi được chân UART bằng pinctrl (%s). Kiểm tra user thuộc nhóm gpio.',
+                      detail)
+        # Ghi nhận cả khi lỗi để không lặp lệnh/log mỗi 0.5s. Nếu bật UART lỗi,
+        # kiểm tra AT sẽ thất bại và log sẽ báo rõ.
+        self.uart_enabled = enabled
+
+    def _check_modem(self):
+        """Gửi AT tới khi có OK hoặc hết SIM_AT_TIMEOUT. Chỉ gọi khi PPP đã dừng."""
+        try:
+            import serial
+        except ImportError:
+            LOG.error('Thiếu pyserial: python -m pip install pyserial')
+            return False
+        deadline = time.monotonic() + config.SIM_AT_TIMEOUT
+        last_error = None
+        while not self.stop_event.is_set() and time.monotonic() < deadline:
+            try:
+                with serial.Serial(config.SIM_PORT, config.SIM_BAUD, timeout=0.2,
+                                   write_timeout=1, exclusive=True) as port:
+                    ATModem(port, self.stop_event).command('AT', timeout=1)
+                    return True
+            except (OSError, serial.SerialException, ModemError) as exc:
+                last_error = exc
+                self.stop_event.wait(1)
+        if last_error is not None:
+            LOG.warning('AT chưa có OK: %s', last_error)
+        return False
+
+    def _power_off(self, now, failed=False):
+        """Ngắt UART rồi tắt nguồn modem. Chỉ gọi khi PPP đã dừng."""
+        self._set_uart(False)
+        self._request_power(False, now)
+        if not failed:
+            return
+        self.power_failures += 1
+        if self.power_failures >= config.SIM_POWER_RETRY_LIMIT:
+            self.off_hold = max(config.SIM_POWER_OFF_MIN_SECONDS, config.SIM_POWER_RETRY_BACKOFF)
+            LOG.error('Modem lỗi %s lần liên tiếp. Chờ %.0fs rồi thử lại. Kiểm tra nguồn 5V, '
+                      'điện trở xả C4, SIM, ăng-ten, dây UART.', self.power_failures, self.off_hold)
+            self.power_failures = 0
+
+    def _modem_ready_for_ppp(self, now):
+        """Bật nguồn đúng trình tự, chỉ trả True khi modem đã trả lời AT.
+        tắt đủ lâu -> PWR_EN_SIM HIGH -> chờ khởi động -> bật UART -> AT OK.
+        Không có OK: tắt nguồn, chờ, bật lại (tự phục hồi khi bo SIM không tự lên).
+        """
+        if self.modem_ready:
+            return True
+        if not self.power_requested:
+            wait = self.off_since + self.off_hold - now
+            if wait > 0:
+                if not self.off_wait_logged:
+                    LOG.info('Chờ %.0fs cho tụ VCC_SIM xả hết rồi mới bật nguồn modem.', wait)
+                    self.off_wait_logged = True
+                return False
+            self._request_power(True, now)
+            return False
+        if now - self.power_on_at < config.SIM_POWER_ON_DELAY:
+            return False
+        self._set_uart(True)
+        if self._check_modem():
+            LOG.info('Modem trả lời AT: sẵn sàng quay số PPP.')
+            self.modem_ready = True
+            self.power_failures = 0
+            return True
+        if self.stop_event.is_set():
+            return False
+        LOG.warning('Modem không trả lời AT sau %.0fs: tắt nguồn rồi bật lại (lần lỗi %s/%s).',
+                    config.SIM_AT_TIMEOUT, self.power_failures + 1, config.SIM_POWER_RETRY_LIMIT)
+        self._power_off(time.monotonic(), failed=True)
+        return False
 
     def update(self, wifi_connected):
         """True/False/None; None không coi là đã phục hồi Wi-Fi."""
@@ -305,13 +411,26 @@ class SimInternetWorker(threading.Thread):
             # UNKNOWN/stale không chứng minh mạng đã phục hồi.
             self.recovery_not_before = now
 
-        if self.desired_sim:
-            self._request_power(True, now)  # Nguồn modem TRƯỚC khi quay số.
+        if self.off_since is None:
+            self.off_since = now  # Main vừa khởi tạo PWR_EN_SIM = LOW.
+
+        if self.applied_sim is None:
+            # Lần đầu: dừng PPP còn sót từ lần chạy trước TRƯỚC khi dùng UART/AT.
+            if now - self.last_control_attempt < RETRY_SECONDS:
+                return
+            self.last_control_attempt = now
+            self._control(False)
+            self.applied_sim = False
+            self.last_control_attempt = float('-inf')
+
+        # Nguồn modem + AT OK TRƯỚC khi quay số (chỉ khi PPP chưa chạy).
+        if (self.desired_sim and self.applied_sim is False
+                and not self._modem_ready_for_ppp(now)):
+            self._set_result(None, now)
+            return
 
         if self.applied_sim != self.desired_sim:
             self._set_result(None, now)
-            if self.desired_sim and now - self.power_on_at < config.SIM_POWER_ON_DELAY:
-                return  # Modem đang khởi động; không quay số PPP sớm.
             if now - self.last_control_attempt < RETRY_SECONDS:
                 return
             self.last_control_attempt = now
@@ -320,9 +439,21 @@ class SimInternetWorker(threading.Thread):
             self.last_control_attempt = float('-inf')  # Chỉ backoff khi lệnh bị lỗi.
             self.last_probe = float('-inf')
             self.probe_failures = 0
+            # time.monotonic(): kiểm tra AT ở trên có thể đã chặn tới SIM_AT_TIMEOUT.
+            self.ppp_started_at = time.monotonic() if self.applied_sim else None
 
         if self.applied_sim is False:
-            self._request_power(False, now)  # Chỉ tắt nguồn SAU khi PPP đã dừng.
+            self._power_off(now)  # Chỉ ngắt UART/tắt nguồn SAU khi PPP đã dừng.
+        elif (self.desired_sim and self.applied_sim
+              and now - max(self.ppp_started_at, self.last_sim_ok) > config.SIM_PPP_STALL_SECONDS):
+            LOG.warning('PPP chạy %.0fs mà chưa có đường tới broker qua %s: '
+                        'dừng PPP, khởi động lại nguồn modem.',
+                        config.SIM_PPP_STALL_SECONDS, PPP_INTERFACE)
+            self._set_result(None, now)
+            self._control(False)
+            self.applied_sim = False
+            self._power_off(now, failed=True)
+            return
 
         if now - self.last_probe < PROBE_SECONDS:
             return
@@ -352,6 +483,8 @@ class SimInternetWorker(threading.Thread):
             if self.probe_failures:
                 LOG.info('Đường %s tới broker đã ổn định lại.', kind)
             self.probe_failures = 0
+            if kind == 'sim':
+                self.last_sim_ok = now
             self._set_result((kind, source), now)
             return
         self.probe_failures += 1
@@ -386,6 +519,8 @@ class SimInternetWorker(threading.Thread):
             except (OSError, subprocess.SubprocessError):
                 LOG.exception('Chưa dừng được PPP; dùng: sudo systemctl stop %s', SERVICE)
             # main vẫn hạ PWR_EN_SIM khi thoát HardwareIO, kể cả khi stop PPP lỗi.
+            # Trả GPIO14/15 về UART chuẩn cho công cụ khác (minicom, call_sms...).
+            self._set_uart(True)
             self._set_result(None, time.monotonic())
 
     def close(self):

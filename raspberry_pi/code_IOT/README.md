@@ -78,6 +78,11 @@ Hai chế độ **không chạy cùng lúc** vì cùng dùng cổng UART `/dev/s
 | `RELAY_ACTIVE_LOW` | `False` | Đặt `True` nếu module relay kích mức thấp |
 | `SIM_POWER_ON_DELAY` | `15` giây | Thời gian chờ modem khởi động sau khi bật PWR_EN_SIM, trước khi quay số PPP |
 | `SIM_POWER_HOLD_SECONDS` | `60` giây | (`call_sms`) giữ nguồn modem thêm sau khi Wi-Fi trở lại |
+| `SIM_POWER_OFF_MIN_SECONDS` | `15` giây | Thời gian tắt nguồn tối thiểu trước khi bật lại modem (cho tụ C4 xả về 0 V) |
+| `SIM_AT_TIMEOUT` | `20` giây | (`internet`) thời gian chờ modem trả lời `AT` trước khi tắt/bật lại nguồn |
+| `SIM_POWER_RETRY_LIMIT`, `SIM_POWER_RETRY_BACKOFF` | `3` lần, `120` giây | Sau 3 lần modem không lên liên tiếp, chờ 120 s rồi mới thử tiếp |
+| `SIM_PPP_STALL_SECONDS` | `120` giây | (`internet`) PPP chạy quá lâu mà chưa có đường tới broker → khởi động lại modem |
+| `SIM_UART_ISOLATE` | `True` | Chuyển GPIO14/15 sang input khi modem tắt, để Pi không cấp ngược điện vào VCC_SIM |
 | `SIM_PHONE` | biến môi trường `SIM_PHONE` | Số nhận SMS/cuộc gọi, dạng `+84...` |
 | `SIM_BAUD` | `115200` | Baud UART của modem |
 | `SIM_COOLDOWN_SECONDS` | `120` giây | (`call_sms`) khoảng cách tối thiểu giữa hai lần gọi/SMS |
@@ -104,6 +109,13 @@ Lưu ý điện:
   Không cấp điện cho modem trực tiếp từ GPIO. Tín hiệu này cũng không thay cho chân PWRKEY:
   nếu bo A7680C cần xung PWRKEY để khởi động thì phải bổ sung mạch hoặc code riêng.
 - Khi Pi vừa cấp điện, BCM23 và BCM24 có điện trở kéo xuống mặc định → modem tắt, relay nhả.
+- **Bắt buộc có điện trở xả 2.2 kΩ (≥ 0.25 W) song song với tụ C4 1000 µF** trên đường VCC_SIM.
+  Diode D2 (SS34) chặn tụ C4 xả ngược về mạch buck. Nếu không có điện trở xả, VCC_SIM giữ
+  điện áp dư sau khi tắt, và lần bật sau bo SIM **có 5 V nhưng không tự khởi động**.
+  Với 2.2 kΩ, C4 về gần 0 V sau khoảng 11 s, nên code chờ `SIM_POWER_OFF_MIN_SECONDS = 15` s.
+- Khi modem tắt nguồn, code chuyển **GPIO14/15 sang input pull-down**, để chân TX của Pi
+  (3.3 V lúc nghỉ) không cấp ngược điện qua R8 vào module (khoảng 0.6 V nếu không cách ly).
+  User `pi` phải thuộc nhóm `gpio` để chạy `pinctrl` không cần sudo.
   Chương trình cũng khởi tạo cả hai chân ở mức thấp và hạ chúng xuống khi thoát.
 - Nút nhấn chỉ được tính sau khi **nhấn rồi nhả** và đã qua chống dội 50 ms.
 - UART của Pi là 3.3 V. Dùng mạch chuyển mức nếu bo modem dùng mức điện áp khác.
@@ -267,7 +279,8 @@ Mỗi vòng lặp chính làm lần lượt:
 **Tắt** (phím `q`, Ctrl+C hoặc `SIGTERM`), theo đúng thứ tự an toàn:
 
 ```text
-relay TẮT → MQTT gửi "offline" rồi ngắt → dừng PPP → dừng các luồng → PWR_EN_SIM xuống THẤP → giải phóng GPIO
+relay TẮT → MQTT gửi "offline" rồi ngắt → dừng PPP → trả GPIO14/15 về UART
+         → dừng các luồng → PWR_EN_SIM xuống THẤP → giải phóng GPIO
 ```
 
 Còi được tắt **trước tiên**. Nguồn modem chỉ tắt **sau khi** PPP đã dừng hẳn.
@@ -364,8 +377,16 @@ vì tầng 2 kiểm tra Internet độc lập với broker.
 Mất Wi-Fi (6.6)  hoặc  app gửi app/control/network = "sim"
    │
    ▼
+Modem đã tắt đủ SIM_POWER_OFF_MIN_SECONDS = 15 s?  ── chưa ──▶ chờ (tụ C4 xả về 0 V)
+   │ rồi
+   ▼
 PWR_EN_SIM = HIGH  (bật nguồn modem)
    │  chờ SIM_POWER_ON_DELAY = 15 s cho modem khởi động
+   ▼
+GPIO14/15 về UART (TXD0/RXD0) → gửi "AT" tối đa 20 s
+   ├─ không có OK ──▶ cách ly UART → PWR_EN_SIM = LOW → chờ 15 s → bật lại (về bước trên)
+   │                  3 lần lỗi liên tiếp → chờ 120 s rồi mới thử tiếp
+   │ có OK
    ▼
 sudo systemctl start pi-sim-ppp.service
    │  pppd quay số APN qua /dev/serial0 → tạo interface ppp-sim
@@ -376,6 +397,9 @@ Mỗi 3 s kiểm tra: route tới broker đi qua ppp-sim? kết nối TCP tới 
    ▼
 MQTT gửi "offline" qua đường cũ → nối lại qua 4G (bind IP của ppp-sim)
    → publish system/network = "sim"; té ngã đang chờ được gửi đi
+
+Nếu PPP chạy quá SIM_PPP_STALL_SECONDS = 120 s mà vẫn chưa có đường tới broker
+   → dừng PPP → tắt nguồn modem → bật lại theo đúng trình tự trên (modem bị treo)
 ```
 
 **Quay lại Wi-Fi:**
@@ -387,6 +411,8 @@ Wi-Fi có Internet ỔN ĐỊNH liên tục ≥ 30 s (chế độ auto)
    ▼
 sudo systemctl stop pi-sim-ppp.service   (dừng PPP TRƯỚC)
    │  dừng thành công
+   ▼
+GPIO14/15 → input pull-down (cách ly UART)
    ▼
 PWR_EN_SIM = LOW   (tắt nguồn modem SAU)
    ▼
@@ -408,6 +434,11 @@ Những điểm cần biết:
 - Kiểm tra đường tới broker phải **lỗi 3 lần liên tiếp** (~9 s) mới bỏ đường đang dùng,
   nên mạng chập chờn một lần không làm MQTT ngắt.
 - Nếu pppd thoát bất thường, systemd tự khởi động lại sau 10 s.
+- Mỗi lần bật modem, chương trình chỉ quay số PPP sau khi modem **trả lời `AT`**. Bo SIM có
+  lúc không tự lên khi vừa có điện; chương trình tự tắt rồi bật lại nguồn để xử lý, bạn không
+  cần chạm que đo vào nguồn nữa.
+- Ngay khi khởi động, chương trình cũng chờ 15 s rồi mới bật modem, vì lần chạy trước có thể
+  vừa tắt modem.
 - Phím `w` đổi route mặc định **THẬT** sang SIM. SSH trong cùng mạng LAN thường vẫn giữ được,
   còn SSH qua Internet/VPN có thể bị ngắt.
 - Chế độ này **không** gửi SMS hay gọi điện.
@@ -438,6 +469,8 @@ Quy tắc của nhánh này:
 - Mỗi lần chỉ có 1 tác vụ. Sau mỗi lần gửi có **cooldown 120 s**, té ngã trong lúc đó được gộp lại.
 - PWR_EN_SIM ở mức HIGH khi mất Wi-Fi hoặc khi đang gửi SMS/gọi. Sau khi Wi-Fi trở lại,
   nguồn modem được giữ thêm 60 s để Wi-Fi chập chờn không làm bật/tắt modem liên tục.
+- Sau khi tắt, modem chỉ được bật lại khi đã tắt đủ 15 s (cho tụ C4 xả hết).
+  SimAlertWorker tự chờ modem sẵn sàng tới 75 s.
 - "Modem chấp nhận lệnh" **chưa có nghĩa** là điện thoại đã nhận SMS hay đã nghe máy.
 - Khi mất Wi-Fi, MQTT thường cũng mất nên app có thể không nhận được FCM; SMS và cuộc gọi
   là đường báo duy nhất trong lúc đó.
@@ -537,8 +570,9 @@ Bộ test này không thay được việc thử trên Pi với modem, radar và
 
 | Bước | Thao tác | Log / kiểm tra mong đợi |
 |---|---|---|
-| 1 | `w` + Enter | `GIẢ LẬP MẤT WI-FI`, `PWR_EN_SIM (BCM23) -> HIGH` |
-| 2 | Chờ ~15 s | `Đã yêu cầu PPP start` |
+| 1 | `w` + Enter | `GIẢ LẬP MẤT WI-FI`; nếu vừa khởi động thì có `Chờ ...s cho tụ VCC_SIM xả hết` |
+| 2 | Chờ tối đa ~15 s | `PWR_EN_SIM (BCM23) -> HIGH` |
+| 2b | Chờ ~15 s nữa | `UART GPIO14/15: bật lại TXD0/RXD0` → `Modem trả lời AT` → `Đã yêu cầu PPP start` |
 | 3 | Chờ PPP lên | `Đường tới broker đã kiểm tra: sim, IP nguồn ...`, MQTT kết nối lại |
 | 4 | `f` + Enter | App nhận thông báo **qua 4G** |
 | 5 | `r` + Enter, chờ ≥ 30 s | `phục hồi ổn định ít nhất 30s`, `PPP stop`, `PWR_EN_SIM -> LOW`, MQTT về Wi-Fi |
@@ -567,6 +601,10 @@ dưới dạng service. Phím `w` không gặp vấn đề này.
 | `Chưa kiểm tra được WAN ... setup_wifi_probe.py` | Chưa cài helper hoặc thiếu quyền sudo | Làm lại Bước 3 mục 4 |
 | `Wi-Fi: UNKNOWN` | `nmcli` lỗi, wlan0 không do NetworkManager quản lý | `nmcli device status` |
 | (`internet`) MQTT không bao giờ kết nối, log `PPP/kiểm tra mạng: sudo: ...` | Chưa chạy `setup_sim_ppp.py` nên không `systemctl stop` được | Làm Bước 4a; chạy thử `sudo -n systemctl stop pi-sim-ppp.service` |
+| `Modem không trả lời AT ... tắt nguồn rồi bật lại` | Bo SIM không tự khởi động, sai baud, đứt dây TX/RX | Kiểm tra điện trở xả C4; đo VCC_SIM về 0 V khi tắt; tăng `SIM_POWER_ON_DELAY`; kiểm tra dây UART |
+| `Modem lỗi 3 lần liên tiếp. Chờ 120s` | Modem không lên sau nhiều lần bật lại | Kiểm tra nguồn 5V_BUCK, jumper JP1x3 ở `5V_BUCK`, pin, SIM, ăng-ten |
+| `Không đổi được chân UART bằng pinctrl` | User không thuộc nhóm `gpio` hoặc thiếu `/usr/bin/pinctrl` | `groups` phải có `gpio`; hoặc đặt `SIM_UART_ISOLATE = False` |
+| `PPP chạy 120s mà chưa có đường tới broker` | Modem treo, sai APN, hết data, sóng yếu | `journalctl -u pi-sim-ppp -f`; chương trình đã tự khởi động lại modem |
 | `Kiểm tra đường sim tới broker lỗi 3/3` | PPP chưa lên: sai APN, modem chưa khởi động, SIM hết data | `journalctl -u pi-sim-ppp -f`; tăng `SIM_POWER_ON_DELAY`; kiểm tra APN |
 | PPP báo không mở được `/dev/serial0` | Cổng bị chương trình khác chiếm (minicom, call_sms…) | Chỉ một chương trình dùng UART |
 | `Gọi/SMS chưa bật` | Thiếu `SIM_PHONE` hoặc `SIM_ALERT_ENABLED=False` | Xem Bước 4b |
@@ -613,4 +651,6 @@ dưới dạng service. Phím `w` không gặp vấn đề này.
 - Bản tin té ngã gửi QoS0: broker nhận được không có nghĩa app đã hiện thông báo.
 - SMS và cuộc gọi không có xác nhận đã tới người nhận.
 - `SIM_POWER_ON_DELAY` (15 s) chỉ là giá trị khởi đầu, cần đo thời gian khởi động thật của module.
+- Nếu bỏ điện trở xả ở C4 thì phải tăng `SIM_POWER_OFF_MIN_SECONDS` lên rất nhiều, và vẫn
+  không đảm bảo bo SIM tự khởi động.
 - Ngưỡng model trong config là giá trị ví dụ, cần hiệu chỉnh trên dữ liệu validation trước khi dùng thật.

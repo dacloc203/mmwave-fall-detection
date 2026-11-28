@@ -87,6 +87,12 @@ def no_system_commands(*args, **kwargs):
 def gpio_pin(pin):
     return [g for g in FakeGPIO.created if g.pin == pin][-1]
 
+class Clock:
+    """Đồng hồ giả: worker SIM dùng time.monotonic() bên trong step()."""
+    def __init__(self): self.t=0.0
+    def __call__(self): return self.t
+    def at(self, t): self.t=float(t); return self.t
+
 class FakeOutputs:
     def __init__(self): self.value=False
     def update(self, powered, alarm): self.value = powered and alarm
@@ -99,6 +105,27 @@ class BehaviorTests(unittest.TestCase):
     def setUp(self):
         self.hw=FakeOutputs(); self.link=MqttApp(); self.link.ready.set()
         self.app=Controller(self.hw,self.link,True)
+        self.events=[]  # Thứ tự lệnh pinctrl/PPP mà worker SIM đã gửi
+        def record(args, timeout=4):
+            if args and args[0]==sim_internet.PINCTRL:
+                self.events.append(('uart',' '.join(args[2:])))
+            return types.SimpleNamespace(stdout='', stderr='')
+        patcher=patch.object(sim_internet,'run_command',record)
+        patcher.start(); self.addCleanup(patcher.stop)
+
+    def make_sim_worker(self, clock, modem_replies=()):
+        worker=sim_internet.SimInternetWorker('1.2.3.4',1883)
+        replies=list(modem_replies)
+        def control(on):
+            if getattr(worker,'fail_stop',False) and not on: raise OSError('stop failed')
+            self.events.append(('ppp', 'start' if on else 'stop'))
+        def check_modem():
+            ok=replies.pop(0) if replies else True
+            self.events.append(('at', ok)); return ok
+        worker._control=control; worker._check_modem=check_modem
+        patcher=patch.object(sim_internet,'time',types.SimpleNamespace(monotonic=clock))
+        patcher.start(); self.addCleanup(patcher.stop)
+        return worker
     def deliver(self, value, topic='system/alert_state'):
         payload=json.dumps(value).encode() if isinstance(value,dict) else value
         self.link.on_message(self.link.client,None,types.SimpleNamespace(topic=topic,payload=payload))
@@ -281,6 +308,7 @@ class BehaviorTests(unittest.TestCase):
         FakeGPIO.created=[]
         with patch('sys.argv',['main.py','--keyboard']), \
              patch.object(config,'SIM_MODE','call_sms'), \
+             patch.object(config,'SIM_POWER_OFF_MIN_SECONDS',0), \
              patch.object(sim_internet,'run_command',no_system_commands), \
              patch('code_IOT.main.signal.signal'), \
              patch('code_IOT.wifi_monitor.WifiMonitor',WiFi), \
@@ -316,41 +344,79 @@ class BehaviorTests(unittest.TestCase):
         self.assertIn(('radar/fall_alert','1',0,False),FakeClient.instances[-1].sent)
         self.assertIn(('system/availability','offline',1,True),FakeClient.instances[-1].sent)
 
-    def test_internet_power_on_before_ppp_and_off_after_ppp_stop(self):
-        worker=sim_internet.SimInternetWorker('1.2.3.4',1883)
-        controls=[]; fail_stop=[False]
-        def control(on):
-            if not on and fail_stop[0]: raise OSError('stop failed')
-            controls.append(on)
-        worker._control=control
+    def test_internet_power_sequence_uart_isolation_and_at_before_ppp(self):
+        clock=Clock(); w=self.make_sim_worker(clock)
+        OFF, DELAY = config.SIM_POWER_OFF_MIN_SECONDS, config.SIM_POWER_ON_DELAY
         good=lambda now: {'outcome':True,'failures':0,'good_since':0.0,'checked_at':now}
         with patch.object(sim_internet,'probe_route',return_value=None):
-            worker.update(True); worker.step(0)            # Khởi động: dừng PPP cũ
-            self.assertEqual(controls,[False]); self.assertFalse(worker.sim_power_requested())
-            worker.update(False); worker.step(1)           # Mất Wi-Fi: bật nguồn trước
-            self.assertTrue(worker.sim_power_requested()); self.assertEqual(controls,[False])
-            worker.step(1+config.SIM_POWER_ON_DELAY-0.1)   # Modem chưa khởi động xong
-            self.assertEqual(controls,[False])
-            worker.step(1+config.SIM_POWER_ON_DELAY)       # Đủ thời gian: quay số PPP
-            self.assertEqual(controls,[False,True])
-            worker.update(True); worker.wan.snapshot=good
-            fail_stop[0]=True
-            with self.assertRaises(OSError): worker.step(100)
-            self.assertTrue(worker.sim_power_requested())  # PPP chưa dừng: giữ nguồn
-            fail_stop[0]=False; worker.step(111)
-            self.assertEqual(controls,[False,True,False])
-            self.assertFalse(worker.sim_power_requested())  # PPP đã dừng: tắt nguồn
+            w.update(True); w.step(clock.at(0))       # Khởi động: dừng PPP cũ, cách ly UART
+            self.assertEqual(self.events,[('ppp','stop'),('uart','14,15 ip pd')])
+            w.update(False); w.step(clock.at(1))      # Mất Wi-Fi: chờ tụ C4 xả hết
+            self.assertFalse(w.sim_power_requested())
+            w.step(clock.at(OFF))                     # Đủ thời gian tắt: bật nguồn
+            self.assertTrue(w.sim_power_requested())
+            w.step(clock.at(OFF+DELAY-0.1))           # Modem đang khởi động: chưa AT/PPP
+            self.assertEqual(len(self.events),2)
+            w.step(clock.at(OFF+DELAY))               # UART bật lại -> AT OK -> PPP start
+            self.assertEqual(self.events[2:],[('uart','14 a0 pn'),('uart','15 a0 pu'),
+                                              ('at',True),('ppp','start')])
+            w.update(True); w.wan.snapshot=good       # Wi-Fi tốt ổn định > 30s
+            w.fail_stop=True
+            with self.assertRaises(OSError): w.step(clock.at(100))
+            self.assertTrue(w.sim_power_requested())  # PPP chưa dừng: giữ nguồn
+            w.fail_stop=False; w.step(clock.at(111))
+            self.assertEqual(self.events[-2:],[('ppp','stop'),('uart','14,15 ip pd')])
+            self.assertFalse(w.sim_power_requested()) # PPP dừng -> cách ly UART -> tắt nguồn
+            w.update(False); w.step(clock.at(112))    # Mất Wi-Fi lại ngay: phải chờ tụ xả
+            self.assertFalse(w.sim_power_requested())
+            w.step(clock.at(111+OFF)); self.assertTrue(w.sim_power_requested())
 
-    def test_call_sms_power_follows_wifi_loss_with_hold(self):
+    def test_modem_no_at_reply_power_cycles_then_backs_off(self):
+        clock=Clock(); w=self.make_sim_worker(clock, modem_replies=[False,False,False,True])
+        OFF, DELAY = config.SIM_POWER_OFF_MIN_SECONDS, config.SIM_POWER_ON_DELAY
+        with patch.object(sim_internet,'probe_route',return_value=None):
+            w.update(False); w.step(clock.at(0))
+            t=0
+            for attempt in range(config.SIM_POWER_RETRY_LIMIT):
+                t+=OFF; w.step(clock.at(t)); self.assertTrue(w.sim_power_requested())
+                t+=DELAY; w.step(clock.at(t))          # AT không trả lời
+                self.assertFalse(w.sim_power_requested(), attempt)  # tắt nguồn để bật lại
+            self.assertNotIn(('ppp','start'),self.events)
+            w.step(clock.at(t+OFF))                    # Sau 3 lần lỗi: chờ lâu hơn
+            self.assertFalse(w.sim_power_requested())
+            t+=config.SIM_POWER_RETRY_BACKOFF; w.step(clock.at(t))
+            self.assertTrue(w.sim_power_requested())
+            t+=DELAY; w.step(clock.at(t))              # Lần này modem trả lời
+            self.assertEqual(self.events[-2:],[('at',True),('ppp','start')])
+            self.assertEqual(w.power_failures,0)
+
+    def test_ppp_stall_restarts_modem_power(self):
+        clock=Clock(); w=self.make_sim_worker(clock)
+        OFF, DELAY = config.SIM_POWER_OFF_MIN_SECONDS, config.SIM_POWER_ON_DELAY
+        with patch.object(sim_internet,'probe_route',return_value=None):
+            w.update(False); w.step(clock.at(0)); w.step(clock.at(OFF))
+            start=OFF+DELAY; w.step(clock.at(start))
+            self.assertEqual(self.events[-1],('ppp','start'))
+            w.step(clock.at(start+config.SIM_PPP_STALL_SECONDS-1))   # chưa quá hạn
+            self.assertTrue(w.sim_power_requested())
+            w.step(clock.at(start+config.SIM_PPP_STALL_SECONDS+1))   # PPP treo
+            self.assertEqual(self.events[-2:],[('ppp','stop'),('uart','14,15 ip pd')])
+            self.assertFalse(w.sim_power_requested())
+            self.assertEqual(w.power_failures,1)
+
+    def test_call_sms_power_waits_for_discharge_and_holds(self):
+        OFF, HOLD = config.SIM_POWER_OFF_MIN_SECONDS, config.SIM_POWER_HOLD_SECONDS
         net=CallSmsNetworkMonitor()
         busy=[False]; worker=types.SimpleNamespace(busy=lambda:busy[0])
-        net.update(True); self.assertFalse(net.sim_power_needed(worker,0))
-        net.update(False); self.assertTrue(net.sim_power_needed(worker,1))
-        net.update(True)
-        self.assertTrue(net.sim_power_needed(worker,1+config.SIM_POWER_HOLD_SECONDS-0.1))
-        self.assertFalse(net.sim_power_needed(worker,1+config.SIM_POWER_HOLD_SECONDS))
-        busy[0]=True; self.assertTrue(net.sim_power_needed(worker,500))
-        self.assertTrue(net.sim_power_needed(None,500+config.SIM_POWER_HOLD_SECONDS-1))
+        net.update(True); self.assertFalse(net.sim_power_needed(worker,100))
+        net.update(False); self.assertFalse(net.sim_power_needed(worker,101))  # chờ tụ xả
+        self.assertTrue(net.sim_power_needed(worker,100+OFF))
+        net.update(True); t=100+OFF
+        self.assertTrue(net.sim_power_needed(worker,t+HOLD-0.1))
+        self.assertFalse(net.sim_power_needed(worker,t+HOLD))
+        busy[0]=True
+        self.assertFalse(net.sim_power_needed(worker,t+HOLD+1))  # SMS chờ, nguồn chờ tụ xả
+        self.assertTrue(net.sim_power_needed(worker,t+HOLD+OFF))
 
     def test_main_internet_mode_drives_pwr_en_sim(self):
         from code_IOT.main import main

@@ -18,15 +18,34 @@ class CallSmsNetworkMonitor:
         self.pending_at = None
         self.last_status = 'initial'
         self.power_hold_until = float('-inf')
+        self.power_on = False
+        self.power_off_at = None  # Gán ở lần gọi đầu: main vừa khởi tạo GPIO23 = LOW.
+        self.off_wait_logged = False
 
     def sim_power_needed(self, worker, now):
         """PWR_EN_SIM HIGH khi mất Wi-Fi/WAN hoặc SMS/cuộc gọi đang xử lý.
         Giữ thêm SIM_POWER_HOLD_SECONDS để Wi-Fi chập chờn không bật/tắt modem liên tục.
+        Sau khi tắt, chờ đủ SIM_POWER_OFF_MIN_SECONDS (tụ VCC_SIM xả về 0V) mới bật lại,
+        nếu không bo SIM không tự khởi động. SimAlertWorker tự chờ modem tới 75s.
         """
+        if self.power_off_at is None:
+            self.power_off_at = now
         if (self.network_status(now) is False
                 or (worker is not None and worker.busy())):
             self.power_hold_until = now + config.SIM_POWER_HOLD_SECONDS
-        return now < self.power_hold_until
+        wanted = now < self.power_hold_until
+        if wanted and not self.power_on:
+            wait = self.power_off_at + config.SIM_POWER_OFF_MIN_SECONDS - now
+            if wait > 0:
+                if not self.off_wait_logged:
+                    LOG.info('Chờ %.0fs cho tụ VCC_SIM xả hết rồi mới bật nguồn modem.', wait)
+                    self.off_wait_logged = True
+                return False
+        if self.power_on and not wanted:
+            self.power_off_at = now
+            self.off_wait_logged = False
+        self.power_on = wanted
+        return wanted
 
     def start(self):
         self.monitor.start()
