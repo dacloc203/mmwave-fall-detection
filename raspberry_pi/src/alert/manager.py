@@ -1,4 +1,11 @@
-"""Core-2 dispatcher: one alarm/state owner and independent GPIO/network queues."""
+"""Core 2 dispatcher: một chủ trạng thái/báo động, hai thread có queue riêng.
+
+  thread 'actuator' (gpio.py)    relay/còi, nút tắt còi, LED, PWR_EN_SIM
+  thread 'network'  (network.py) MQTT/bridge/heartbeat, Wi-Fi, SIM internet hoặc gọi/SMS
+Nút, callback MQTT, thread network và bàn phím (main process, qua control_q) chỉ
+post_command(); chỉ dispatcher đổi self.state. Khi dừng: tắt còi ngay, đóng network
+TRƯỚC (dừng PPP/SMS), rồi mới đóng actuator (hạ PWR_EN_SIM, giải phóng GPIO).
+"""
 import queue
 import threading
 import time
@@ -6,6 +13,8 @@ import time
 from .alarm_rules import AlarmConfig, EventAlarm
 
 WATCHDOG_SEC = 10.
+NETWORK_STOP_SEC = 90.  # SimInternetWorker.close() chờ dừng PPP tới 72 s.
+ACTUATOR_STOP_SEC = 18.
 
 
 class FallAlarm:
@@ -36,7 +45,7 @@ class AlertManager:
         self.allow_simulated_falls = allow_simulated_falls
         self._act_q, self._net_q, self._control_q = queue.Queue(), queue.Queue(), queue.Queue()
         self.state = dict(system_on=True, alarm_on=False, radar_connected=bool(allow_simulated_falls))
-        self.state.update(model_ready=False, last_result_monotonic=None)
+        self.state.update(model_ready=False, last_result_monotonic=None, sim_power=False)
         self.alarm = None
         self._threads = []
 
@@ -98,9 +107,28 @@ class AlertManager:
             elif command == 'fall' and self.allow_simulated_falls and self.state['system_on']:
                 self.state['alarm_on'] = True
                 self._emit({'type': 'fall', 'time_sec': time.monotonic(), 'prob': 1.})
+            elif command in ('sim_power_on', 'sim_power_off'):
+                # Thread network yêu cầu; chỉ thread actuator ghi chân PWR_EN_SIM.
+                self.state['sim_power'] = command == 'sim_power_on'
+                self._act_q.put({'type': 'sim_power', 'on': self.state['sim_power'], 'state': dict(self.state)})
+            elif command == 'wifi_lost' and self.allow_simulated_falls:
+                self._net_q.put({'type': 'wifi_override', 'lost': True, 'state': dict(self.state)})
+            elif command == 'wifi_auto':
+                self._net_q.put({'type': 'wifi_override', 'lost': False, 'state': dict(self.state)})
         return True
 
-    def run(self, in_q, report_q, stop_event=None):
+    def _external(self, control_q):
+        """Lệnh từ main process (bàn phím): (command, acknowledge)."""
+        if control_q is None:
+            return
+        for _ in range(8):
+            try:
+                command, acknowledge = control_q.get_nowait()
+            except queue.Empty:
+                break
+            self.post_command(command, acknowledge=acknowledge)
+
+    def run(self, in_q, report_q, stop_event=None, control_q=None):
         self._threads = [
             threading.Thread(target=self._service, args=(self._act_q, self.actuators, 'gpio'),
                              name='actuator', daemon=True),
@@ -113,6 +141,7 @@ class AlertManager:
         last_window, faulted, n_windows = None, False, 0
         try:
             while stop_event is None or not stop_event.is_set():
+                self._external(control_q)
                 if not self._commands(report_q):
                     break
                 try:
@@ -170,12 +199,16 @@ class AlertManager:
         except Exception as exc:
             report_q.put(('error', f'alert: {exc!r}'))
         finally:
-            for inbox in (self._act_q, self._net_q):
+            # Tắt còi ngay, không chờ mạng/PPP dừng.
+            self.state['alarm_on'] = False
+            self._act_q.put({'type': 'state', 'state': dict(self.state)})
+            actuator, network = self._threads
+            for inbox, thread, limit in ((self._net_q, network, NETWORK_STOP_SEC),
+                                         (self._act_q, actuator, ACTUATOR_STOP_SEC)):
                 inbox.put(None)
-            for thread in self._threads:
-                thread.join(timeout=18)
+                thread.join(timeout=limit)
                 if thread.is_alive():
-                    report_q.put(('error', f'{thread.name} did not stop within 18s'))
+                    report_q.put(('error', f'{thread.name} did not stop within {limit:g}s'))
             # Report failures discovered during backend shutdown before done.
             while not self._control_q.empty():
                 command, value = self._control_q.get_nowait()

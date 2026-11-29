@@ -1,8 +1,19 @@
-"""GPIO belongs to the actuator thread; callbacks only enqueue commands."""
+"""Core 2, thread actuator: sở hữu MỌI chân GPIO; callback chỉ đưa lệnh vào queue.
+
+Chân (src/config.py, số BCM): relay/còi RELAY_PIN=24, nút tắt còi BUTTON_PIN=16,
+PWR_EN_SIM=23 (enable nguồn modem), LED tùy chọn. Nút nối GPIO xuống GND, pull-up nội;
+phát một lệnh 'silence' (kèm ACK) sau mỗi chu kỳ nhấn-rồi-nhả đã chống dội.
+PWR_EN_SIM chỉ đổi khi thread network gửi sự kiện 'sim_power'; khởi tạo và đóng = LOW.
+AlertManager đóng thread network TRƯỚC thread này, nên PPP/SMS dừng xong rồi mới hạ nguồn.
+"""
 from contextlib import ExitStack
+import logging
 import time
 
-DEBOUNCE_SECONDS = .05
+from .. import config
+
+LOG = logging.getLogger('pi-fall.gpio')
+DEBOUNCE_SECONDS = config.DEBOUNCE_SECONDS
 
 
 class ReleaseButton:
@@ -38,6 +49,8 @@ class ConsoleActuators:
             print(f"[actuator] SENSOR FAULT > {event['silent_sec']:g}s", flush=True)
         elif event['type'] == 'silence':
             print('[actuator] alarm silenced', flush=True)
+        elif event['type'] == 'sim_power':
+            print(f"[actuator] PWR_EN_SIM -> {'HIGH' if event['on'] else 'LOW'} (console, không ghi GPIO)", flush=True)
 
     def tick(self, now):
         pass
@@ -47,16 +60,19 @@ class ConsoleActuators:
 
 
 class GpioActuators:
-    def __init__(self, *, relay_pin=23, button_pin=16, leds=False,
-                 red_pin=24, green_pin=25, active_low=False, fall_pin=None):
+    def __init__(self, *, relay_pin=config.RELAY_PIN, button_pin=config.BUTTON_PIN, leds=False,
+                 red_pin=config.LED_RED_PIN, green_pin=config.LED_GREEN_PIN, active_low=config.RELAY_ACTIVE_LOW,
+                 fall_pin=None, sim_power_pin=config.PWR_EN_SIM):
+        if leds and (red_pin is None or green_pin is None):
+            raise ValueError('--leds cần LED_RED_PIN và LED_GREEN_PIN trong src/config.py')
         pins = [relay_pin, button_pin] + ([red_pin, green_pin] if leds else [])
-        if fall_pin is not None:
-            pins.append(fall_pin)
+        pins += [pin for pin in (fall_pin, sim_power_pin) if pin is not None]
         if len(set(pins)) != len(pins):
             raise ValueError('GPIO pins must be distinct')
-        self.pins = dict(relay=relay_pin, button=button_pin, red=red_pin, green=green_pin, fall=fall_pin)
+        self.pins = dict(relay=relay_pin, button=button_pin, red=red_pin, green=green_pin,
+                         fall=fall_pin, sim_power=sim_power_pin)
         self.leds, self.active_low = leds, active_low
-        self.stack = self.relay = self.red = self.green = None
+        self.stack = self.relay = self.red = self.green = self.sim_power = None
 
     def start(self, command_sink):
         from gpiozero import Button, LED, OutputDevice
@@ -65,6 +81,10 @@ class GpioActuators:
         try:
             self.relay = self.stack.enter_context(OutputDevice(
                 self.pins['relay'], active_high=not self.active_low, initial_value=False))
+            if self.pins['sim_power'] is not None:
+                # Enable mạch nguồn modem: active HIGH, khởi tạo LOW (tắt).
+                self.sim_power = self.stack.enter_context(OutputDevice(
+                    self.pins['sim_power'], active_high=True, initial_value=False))
             self.cancel = self.stack.enter_context(Button(self.pins['button'], pull_up=True, bounce_time=None))
             self.cancel_state = ReleaseButton(not self.cancel.is_pressed, time.monotonic())
             self.fall = None
@@ -78,7 +98,17 @@ class GpioActuators:
             self.close()
             raise
 
+    def set_sim_power(self, on):
+        on = bool(on)
+        if self.sim_power is not None and bool(self.sim_power.value) != on:
+            self.sim_power.value = on
+            LOG.info("PWR_EN_SIM (BCM%s) -> %s", self.pins['sim_power'],
+                     "HIGH: bật nguồn modem" if on else "LOW: tắt nguồn modem")
+
     def handle(self, event):
+        if event['type'] == 'sim_power':
+            self.set_sim_power(event['on'])
+            return
         state = event['state']
         alarm = state['system_on'] and state['alarm_on']
         self.relay.value = alarm
@@ -95,7 +125,7 @@ class GpioActuators:
 
     def close(self):
         try:
-            for device in (self.relay, self.red, self.green):
+            for device in (self.relay, self.red, self.green, self.sim_power):
                 if device is not None:
                     device.off()
         finally:

@@ -1,0 +1,231 @@
+{
+  "_doc": [
+    "Nhãn thật (ground truth) cho các bản ghi recordings/<tên>/<tên>.npy, để bổ sung dữ liệu train.",
+    "Nguồn: người dùng mô tả lại sau mỗi lần test (2026-11-29), đối chiếu phổ Doppler và CSV.",
+    "has_fall=false: KHÔNG có ngã ở bất kỳ đâu -> mọi cửa sổ là 'không ngã'.",
+    "falls[].peak_sec: thời điểm đỉnh vận tốc của cú ngã, ƯỚC LƯỢNG từ phổ (chưa có người xác nhận).",
+    "  Cửa sổ 6.4 s chứa đoạn motion_sec của cú ngã -> 'ngã'. Cửa sổ chứa một phần -> nên bỏ qua khi train.",
+    "false_alarms[]: lúc model (mobilenet_v2_radar.pt) báo nhầm -> mẫu âm KHÓ, giá trị nhất cho train lại.",
+    "Thời gian tính theo end_sec trong <tên>.csv = (vị trí frame + 1) / 10 Hz.",
+    "status=unknown: chưa biết có ngã không -> KHÔNG dùng cho tới khi người dùng xác nhận.",
+    "split: 'train' hoặc 'test' (test = giữ lại để chứng minh model mới hết báo nhầm, KHÔNG đưa vào train).",
+    "person_id: mã người trong dataset (p1–p7 đã có). Đổi nếu người thu chính là một trong p1–p7.",
+    "ignore_sec: các đoạn [a, b] giây có nhãn CHƯA RÕ -> mọi cửa sổ chạm đoạn này bị bỏ qua khi xuất."
+  ],
+  "radar_config": "src/config.py RADAR_SENSOR (start_point 400, 3 điểm, step 240 -> 1.0/1.6/2.2 m), 10 Hz, 64 sweep/frame",
+  "recordings": {
+    "2026-11-29_14-32-51": {
+      "status": "confirmed",
+      "has_fall": true,
+      "split": "test",
+      "activities": "đi lại; 2 lần ngã về phía radar, cả 2 báo đúng (người dùng xác nhận)",
+      "falls": [
+        {
+          "peak_sec": 51.2,
+          "motion_sec": [
+            50.5,
+            51.9
+          ],
+          "peak_speed_mps": 3.36,
+          "alarm_sec": 54.9,
+          "note": "Ngã về phía radar, báo đúng; nằm ~52–55 s rồi cử động."
+        },
+        {
+          "peak_sec": 142.6,
+          "motion_sec": [
+            141.9,
+            143.0
+          ],
+          "peak_speed_mps": 2.39,
+          "alarm_sec": 144.4,
+          "note": "Ngã về phía radar, báo đúng; nằm yên ~143–146.9 s rồi dậy ~147.4 s."
+        }
+      ],
+      "false_alarms": [],
+      "note": "Ghi bằng code_IOT (K=2). Model nhích lên nhưng không báo ở 128.4 s (P=0.70) và 137.9 s (P=0.49)."
+    },
+    "2026-11-29_15-51-17": {
+      "status": "confirmed",
+      "has_fall": true,
+      "falls": [
+        {
+          "peak_sec": 43.4,
+          "motion_sec": [
+            43.0,
+            45.4
+          ],
+          "peak_speed_mps": 1.41,
+          "alarm_sec": 48.4,
+          "note": "Người dùng xác nhận ngã thật, model báo đúng. Ngã chậm (1.41 m/s)."
+        }
+      ],
+      "false_alarms": [],
+      "split": "train"
+    },
+    "2026-11-29_15-59-22": {
+      "status": "confirmed",
+      "has_fall": true,
+      "falls": [
+        {
+          "peak_sec": 18.7,
+          "motion_sec": [
+            17.5,
+            19.2
+          ],
+          "peak_speed_mps": 2.6,
+          "alarm_sec": 20.9,
+          "note": "Ngã thật, báo đúng. Đứng dậy ~22 s (không nằm lâu)."
+        }
+      ],
+      "false_alarms": [],
+      "split": "train"
+    },
+    "2026-11-29_16-01-45": {
+      "status": "confirmed",
+      "has_fall": false,
+      "activities": "đi lại, ra khỏi vùng quét",
+      "false_alarms": [
+        {
+          "alarm_sec": 114.4,
+          "cause": "đi lại rồi ra khỏi vùng quét"
+        }
+      ],
+      "split": "train"
+    },
+    "2026-11-29_16-33-17": {
+      "status": "confirmed",
+      "has_fall": false,
+      "activities": "đi lại gần rồi ra; đi ra xa rồi ra; nằm xuống rồi dậy",
+      "false_alarms": [
+        {
+          "alarm_sec": 28.4,
+          "cause": "đi lại gần radar rồi ra khỏi vùng quét"
+        },
+        {
+          "alarm_sec": 60.9,
+          "cause": "đi ra xa rồi ra khỏi vùng quét"
+        },
+        {
+          "alarm_sec": 97.4,
+          "cause": "nằm xuống rồi dậy"
+        }
+      ],
+      "split": "train"
+    },
+    "2026-11-29_16-56-37": {
+      "status": "confirmed",
+      "has_fall": false,
+      "activities": "đi từ xa lại gần, nhặt đồ, đi ra khỏi vùng quét",
+      "false_alarms": [
+        {
+          "alarm_sec": 33.9,
+          "cause": "nhặt đồ rồi đi ra khỏi vùng (phía sát radar)"
+        }
+      ],
+      "split": "test"
+    },
+    "2026-11-29_17-12-14": {
+      "status": "confirmed",
+      "has_fall": true,
+      "activities": "đi lại rồi ra khỏi vùng (~28 s, model KHÔNG báo); ngã ra sau",
+      "falls": [
+        {
+          "peak_sec": 41.5,
+          "motion_sec": [
+            41.3,
+            42.2
+          ],
+          "peak_speed_mps": 2.17,
+          "alarm_sec": 43.9,
+          "note": "Ngã ra phía sau (ra xa radar), báo đúng; cử động lại ~45–46 s."
+        }
+      ],
+      "false_alarms": [],
+      "split": "test"
+    },
+    "2026-11-29_17-19-58": {
+      "status": "confirmed",
+      "has_fall": false,
+      "activities": "đi nhanh lại gần radar rồi ra khỏi vùng",
+      "false_alarms": [
+        {
+          "alarm_sec": 37.4,
+          "cause": "đi nhanh về phía radar (2.5 m/s) rồi ra khỏi vùng phía sát radar"
+        }
+      ],
+      "split": "test"
+    },
+    "thu1": {
+      "status": "unknown",
+      "has_fall": null,
+      "note": "Bản ghi cũ (tháng 10); policy model ghi 'No confirmed event labels for thu1-thu4'."
+    },
+    "thu2": {
+      "status": "unknown",
+      "has_fall": null,
+      "note": "Như thu1."
+    },
+    "thu3": {
+      "status": "unknown",
+      "has_fall": null,
+      "note": "Như thu1."
+    },
+    "thu4": {
+      "status": "unknown",
+      "has_fall": null,
+      "note": "Như thu1."
+    },
+    "thu5": {
+      "status": "unknown",
+      "has_fall": null,
+      "note": "Như thu1."
+    },
+    "2026-11-29_17-41-28": {
+      "status": "confirmed",
+      "has_fall": false,
+      "split": "train",
+      "activities": "bước vào vùng chậm (7.5–9.9 s) rồi bước ra; vào lại 16–19 s",
+      "false_alarms": [
+        {
+          "alarm_sec": 11.4,
+          "cause": "bước vào rồi ra khỏi vùng quét (chậm, ≤0.8 m/s)"
+        }
+      ]
+    },
+    "2026-11-29_17-42-52": {
+      "status": "confirmed",
+      "has_fall": true,
+      "split": "train",
+      "activities": "ngã đầu bản ghi; đi lại 22–137 s (không báo nhầm); 138.5–142 s chuyển động trước khi ngã (ra xa radar rồi một vệt mạnh 2.7 m/s về phía radar lúc ~141.5 s — người dùng xác nhận KHÔNG phải ngã); khuỵu chân ngã thật ~145 s",
+      "falls": [
+        {
+          "peak_sec": 15.8,
+          "motion_sec": [
+            15.0,
+            16.2
+          ],
+          "peak_speed_mps": 3.15,
+          "alarm_sec": 17.4,
+          "note": "Ngã về phía radar, báo đúng. Nằm yên ~16.5–21.5 s."
+        },
+        {
+          "peak_sec": 145.0,
+          "motion_sec": [
+            144.0,
+            145.5
+          ],
+          "peak_speed_mps": 2.49,
+          "alarm_sec": 145.4,
+          "note": "Khuỵu chân ngã thật (người dùng xác nhận), báo đúng 145.4 s; cử động lại 146–148 s."
+        }
+      ],
+      "false_alarms": [
+        {
+          "alarm_sec": 140.9,
+          "cause": "báo TRƯỚC khi ngã, trong lúc chuyển động ra xa radar 138.5–140 s (người dùng xác nhận báo sai)"
+        }
+      ]
+    }
+  },
+  "person_id": 8
+}

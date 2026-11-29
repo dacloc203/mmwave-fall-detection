@@ -4,23 +4,36 @@ Runtime tách ba process để mạng hoặc modem chậm không giữ luồng �
 điều khiển còi. Chạy các lệnh dưới đây từ `raspberry_pi/`, sau khi cài
 `requirements.txt` trong Python venv trên Raspberry Pi OS 64-bit.
 
+Từ 2026-11-29, các chức năng của `code_IOT/` (relay BCM24, PWR_EN_SIM BCM23, PPP
+Internet qua SIM, gọi/SMS, kiểm tra WAN Wi-Fi, đổi mạng từ app, bàn phím, ghi bản ghi)
+đã chuyển vào `src/` theo đúng core. `code_IOT/` không dùng nữa, chỉ giữ trên máy để đối chiếu
+(đã đưa vào `.gitignore`, không có trên GitHub).
+Cấu hình tập trung ở `src/config.py`.
+
 ## Tổ chức source và luồng dữ liệu
 
 ```text
 src/
-  main.py                 CLI, khởi tạo và dừng process
+  config.py               Cấu hình tập trung: chân GPIO, broker, SIM_MODE, radar, model, ngưỡng, ghi bản ghi
+  main.py                 Điểm vào: chế độ thật/mô phỏng/phát lại, bàn phím, ghi recordings/
   workers.py              Gán CPU, queue, tạo backend
-  sensor/                 Core 0: XM125, nguồn frame, Doppler FFT
+  sensor/                 Core 0: XM125, nguồn frame, Doppler FFT, Recorder
   model/                  Core 1: spectrogram, CNN, đọc checkpoint/policy
-  alert/
-    manager.py            Core 2: sở hữu trạng thái và phân phối công việc
-    alarm_rules.py        Threshold, consecutive, cooldown dùng chung với AI
-    gpio.py               Thread actuator: relay, LED, nút hủy
-    mqtt.py               Thread network: MQTT, heartbeat, lệnh app
-    bridge_ack.py         Đồng bộ cảnh báo và ACK với bridge server
-    alert_delivery.py     Theo dõi QoS 1, PUBACK, timeout và TTL
-    sim.py                Worker A7680C sở hữu UART; theo dõi Wi-Fi phụ trợ
-  tools/                  Replay, vẽ recording, demo và kiểm tra phần cứng
+  alert/                  Core 2
+    manager.py              Dispatcher: sở hữu trạng thái, phân phối cho 2 thread, thứ tự dừng
+    alarm_rules.py          Threshold, consecutive, cooldown dùng chung với AI
+    gpio.py                 Thread actuator: relay BCM24, nút BCM16, PWR_EN_SIM BCM23, LED tùy chọn
+    network.py              Thread network: điều phối MQTT + Wi-Fi + SIM theo SIM_MODE
+    mqtt.py                   MQTT, heartbeat, PUBACK, lệnh app, đổi route (bind IP Wi-Fi/PPP)
+    bridge_ack.py             Đồng bộ cảnh báo và ACK với bridge server
+    alert_delivery.py         Theo dõi QoS 1, PUBACK, timeout và TTL
+    wifi_monitor.py           Trạng thái liên kết wlan0 qua nmcli
+    sim_internet.py           SIM_MODE=internet: PPP, nguồn modem, cách ly UART, kiểm tra WAN
+    sms_network.py            SIM_MODE=call_sms: khi nào gửi SMS/gọi, khi nào cần nguồn modem
+    sim_alert.py, sim_modem.py  Worker SMS/gọi và lệnh AT A7680C
+    keyboard.py             Phím f/s/w/r/q (đọc ở main process, gửi sang core 2)
+    sim.py                  Bản SMS cũ của src, chỉ còn cho hardware_check
+  tools/                  Replay, vẽ recording, demo, kiểm tra phần cứng, setup_sim_ppp, setup_wifi_probe
 tests/                    Kiểm thử hồi quy; không chạy khi deploy
 deploy/                   Mẫu systemd và biến môi trường
 models/                   Model final và policy JSON đi kèm
@@ -31,21 +44,26 @@ flowchart LR
   XM[XM125] --> C0[Core 0: đọc frame và DSP]
   C0 -->|Queue Doppler| C1[Core 1: spectrogram và CNN]
   C1 -->|Queue xác suất| C2[Core 2: policy và AlertManager]
-  C2 -->|Queue GPIO| G[Thread actuator: còi / LED / nút]
+  C2 -->|Queue GPIO| G[Thread actuator: còi / nút / PWR_EN_SIM]
   G -->|Queue lệnh hủy| C2
-  C2 -->|Queue mạng| N[Thread network: MQTT / heartbeat / ACK]
+  C2 -->|Queue mạng| N[Thread network: MQTT / heartbeat / ACK / Wi-Fi]
+  N -->|Yêu cầu nguồn modem| C2
   N --> B[Broker MQTT]
   B <--> A[Ứng dụng điện thoại]
   B --> F[Bridge trên server → FCM → điện thoại]
-  N -->|Chưa có PUBACK| S[SIM worker: UART → A7680C → SMS / gọi]
+  N -->|SIM_MODE=internet| P[PPP qua A7680C → MQTT đi 4G]
+  N -->|SIM_MODE=call_sms + mất Wi-Fi| S[SIM worker: UART → A7680C → SMS / gọi]
   B -->|Queue lệnh điều khiển| C2
+  K[Bàn phím ở main process] -->|control_q| C2
 ```
 
 Gán Core 0/1/2 là CPU affinity trên Linux, không chiếm độc quyền CPU của hệ điều
 hành. Hai thread chính ở Core 2 là actuator và network. Paho có thread socket;
-SIM có worker riêng để chờ AT mà không chặn MQTT. Chỉ actuator tạo/đóng GPIO;
-chỉ SIM worker mở UART modem. Callback MQTT/nút đưa lệnh vào queue;
-`AlertManager` là nơi duy nhất thay đổi trạng thái hệ thống/cảnh báo.
+Wi-Fi monitor, PPP worker và SIM worker có thread riêng để lệnh hệ thống/AT không
+chặn MQTT. Chỉ actuator tạo/đóng GPIO (kể cả PWR_EN_SIM: thread network chỉ yêu cầu);
+chỉ SIM worker hoặc PPP dùng UART modem. Callback MQTT/nút/bàn phím đưa lệnh vào queue;
+`AlertManager` là nơi duy nhất thay đổi trạng thái hệ thống/cảnh báo. Khi dừng, còi tắt
+ngay, thread network dừng PPP/SMS trước rồi actuator mới hạ PWR_EN_SIM.
 
 `alarm_rules.py` chuyển xác suất CNN thành sự kiện ngã; `alert_delivery.py` theo dõi
 việc giao sự kiện đó. `bridge_ack.py` giữ ID/revision từ server và vòng đời ACK
@@ -63,18 +81,19 @@ kết quả CNN 10 s; lượt khởi động đầu có thêm thời gian gom wi
   với tình trạng broker/modem.
 - `radar/fall_alert` dùng QoS 1, không retain. Mã chỉ đánh dấu broker đã nhận
   khi có PUBACK, không coi `publish()` trả thành công là đã giao xong.
-- Nếu chưa có PUBACK sau 10 s tính từ lúc phát hiện, gửi yêu cầu SMS rồi gọi qua
-  A7680C khi đã bật `--sim`. Nếu biết Wi-Fi đã rớt và MQTT cũng mất kết nối,
-  có thể yêu cầu dự phòng sớm. Wi-Fi còn kết nối nhưng broker/Internet lỗi vẫn
-  được xử lý bằng timeout. Không có `nmcli` thì timeout vẫn hoạt động.
+- Dự phòng qua SIM theo `SIM_MODE` trong `src/config.py` (hành vi của code_IOT):
+  `internet` chuyển MQTT sang PPP 4G khi mất liên kết wlan0 hoặc WAN lỗi 3 vòng, về
+  Wi-Fi sau 30 s ổn định; `call_sms` gửi SMS rồi gọi `SIM_PHONE` khi té ngã lúc mất
+  Wi-Fi/WAN. Chưa có PUBACK sau 10 s chỉ ghi log cảnh báo, không tự gửi SMS.
 - Paho tự truyền lại QoS 1 sau reconnect; không tạo thêm bản publish khi bản cũ
   còn chờ PUBACK. Queue sự kiện tối đa 32, TTL 180 s. Khi hủy/hết TTL, client
   được tạo lại nếu cần để bỏ bản MQTT còn nằm trong queue cũ.
 - SIM gom yêu cầu gần nhau, chỉ một job chờ/đang chạy, cooldown 120 s. Không tự
   gửi lại SMS sau timeout mơ hồ để tránh gửi trùng. Cuộc gọi có giới hạn 25 s
-  sau khi modem nhận lệnh gọi; dùng `AT+CHUP` và kiểm tra `AT+CLCC` để gác máy.
+  sau khi modem nhận lệnh gọi rồi gác máy bằng `ATH`.
 - Heartbeat 5 s chứa boot ID, số thứ tự, uptime, trạng thái radar/model,
-  tuổi kết quả CNN gần nhất, queue giao tin và SIM worker. App bỏ heartbeat
+  tuổi kết quả CNN gần nhất, queue giao tin và mục `sim` (chế độ, nguồn modem,
+  route wifi/sim). App bỏ heartbeat
   retained/trùng/sai thiết bị, báo Pi không phản hồi sau 15 s dù vẫn nối broker.
   Cấu hình heartbeat nên giữ 5 s khi dùng app hiện tại.
 
@@ -93,9 +112,9 @@ Các timer là mặc định, không phải cam kết thời gian giao đến đ
 | `device/alert_ack` | JSON version/device/alert ID/revision từ nút vật lý | 1 / không |
 
 MQTT hiện dùng 3.1.1, keep-alive 15 s. Pi dùng TCP 1883, app dùng WebSocket 9001.
-`system/network=wifi` là nhãn tương thích cũ, không xác nhận Internet đã chuyển
-sang SIM. A7680C ở đây gửi SMS/gọi qua UART; chưa cấu hình PPP/Internet di động.
-App đã bỏ nút chuyển sang "SIM 4G" vốn không thực sự chuyển đường mạng.
+`system/network` (retained) là `wifi` hoặc `sim`: đường MQTT đang dùng đã được kiểm tra
+route tới broker. `app/control/network` (`wifi`/`sim`/`auto`, retain=False) chỉ có tác dụng
+khi `SIM_MODE=internet`; lệnh retained cũ bị bỏ qua.
 
 **PUBACK chỉ xác nhận broker nhận bản tin.** Nó không xác nhận FCM/app/điện thoại
 đã nhận hoặc người nhà đã đọc. Bridge là chương trình ngoài repository, nhận
@@ -113,20 +132,28 @@ detector hoạt động. Job SMS/gọi đã nhận không bị hủy bằng nút
 
 ## Chạy và cấu hình
 
+Cấu hình ở `src/config.py` (chân GPIO, broker, `DEVICE_ID`, `SIM_MODE`, radar, model,
+ngưỡng `FALL_THRESHOLD`/`CONFIRM_WINDOWS`/`COOLDOWN_SECONDS`, `RECORD_ENABLED`).
+Cờ dòng lệnh ghi đè khi cần. Biến môi trường: `MQTT_HOST`, `DEVICE_ID` (mặc định
+`pi-01`), `RADAR_PORT`, `SIM_PHONE`, `SIM_BAUD`.
+
 ```bash
-# Replay model/policy final, không mở GPIO, MQTT hoặc modem.
+# Chạy thật (SIMULATION_MODE=False): radar + model + relay/nút/PWR_EN_SIM + MQTT + SIM_MODE.
+python -m src.main --keyboard            # q+Enter thoát (lưu bản ghi), s = tắt còi/ACK, r = Wi-Fi thật
+python -m src.main --keyboard --mock     # radar giả của exptool
+python -m src.main --console --mock      # không mở GPIO/MQTT/SIM, chỉ in ra màn hình
+python -m src.main --record thu6         # tên bản ghi (mặc định = giờ bắt đầu); --no-record để tắt
+
+# Mô phỏng (SIMULATION_MODE=True): chỉ core 2; f=ngã, s, w=giả mất Wi-Fi, r, q. Relay/MQTT/SIM THẬT.
+python -m src.main --keyboard
+python -m src.tools.iot_demo --keyboard  # như trên nhưng mặc định chỉ console (--gpio/--mqtt để bật)
+
+# Phát lại, không mở GPIO/MQTT/modem (thêm --gpio/--mqtt --multiprocess nếu muốn).
 python -m src.main thu2 --multiprocess
 
-# Pi thật: UART radar riêng, GPIO và MQTT.
-export MQTT_HOST=YOUR_BROKER
-python -m src.main --radar --port /dev/ttyUSB0 --multiprocess --gpio --leds --mqtt
-
-# Bật dự phòng A7680C sau khi kiểm tra UART và số điện thoại.
-export SIM_PHONE=+84xxxxxxxxx
-python -m src.main --radar --port /dev/ttyUSB0 --multiprocess --gpio --leds --mqtt --sim --sim-port /dev/serial0
-
-# Demo: f=ngã, s=tắt còi/ACK, q=thoát; mặc định chỉ console.
-python -m src.tools.iot_demo --keyboard
+# Cài một lần cho SIM_MODE=internet (PPP + helper kiểm tra WAN).
+sudo python3 src/tools/setup_sim_ppp.py --apn APN_THAT --user pi
+sudo python3 src/tools/setup_wifi_probe.py --user pi --interface wlan0
 
 # Công cụ dữ liệu không cần khi service chạy.
 python -m src.tools.replay --all
@@ -135,14 +162,24 @@ python -m src.tools.plot_recording thu2
 
 Hỗ trợ `python src/main.py ...`; từ repository root dùng
 `python -m raspberry_pi.src.main ...`. Không chạy trực tiếp `workers.py`.
-`--gpio`, `--mqtt`, `--sim` trong pipeline thật cần `--multiprocess`.
-`--broker`, `--mqtt-port`, `--device-id` cấu hình kết nối; biến môi trường là
-`MQTT_HOST`, `DEVICE_ID` (mặc định `pi-01`), `SIM_PHONE`, `SIM_BAUD` (115200).
-App hiện theo dõi `pi-01`; nếu đổi device ID phải đổi cấu hình tracker ở app.
+Chạy radar luôn dùng 3 process. Bàn phím đọc ở main process và gửi lệnh sang core 2;
+khi chạy radar, phím f/w bị khóa. App hiện theo dõi `pi-01`; nếu đổi device ID phải
+đổi cấu hình tracker ở app.
 
-GPIO: relay BCM23, nút hủy BCM16, LED tùy chọn BCM24/25. Nút được debounce và nhận
-sự kiện sau khi nhả. `--active-low` dành cho relay kích mức thấp. Demo `--gpio`
-còn dùng nút BCM27 mô phỏng ngã. Radar và SIM không được dùng cùng UART.
+**Mất radar:** radar chưa cắm lúc khởi động hoặc bị rút/lỗi UART khi đang chạy thì core 0
+đóng cổng và thử mở lại mỗi `RADAR_RETRY_SECONDS` (5 s), **không bao giờ bỏ cuộc**. Trong lúc
+đó còi/nút/MQTT/SIM vẫn chạy; sau `WATCHDOG_SECONDS` (10 s) không có kết quả model, core 2 báo
+`system/radar_status=disconnected`. Có radar lại thì cửa sổ 6.4 s được gom lại từ đầu.
+
+**Bản ghi:** khi chạy radar, mọi frame được ghi lại; khi thoát (q, Ctrl+C, SIGTERM) lưu
+`recordings/<tên>/<tên>.npy` (frame I/Q `(N, 64, 3)` complex64), `.csv`
+(`window,end_sec,prob,fired,ms_img,ms_model`), `.json` (tóm tắt, các lần báo ngã), `.png`.
+Frame nằm trong RAM (~5.5 MB/giờ) đến lúc thoát; kill -9/mất điện thì mất bản ghi.
+
+GPIO (BCM): relay 24, nút hủy 16, PWR_EN_SIM 23, LED tùy chọn (`LED_RED_PIN`,
+`LED_GREEN_PIN`, mặc định chưa nối). Nút được debounce và nhận sự kiện sau khi nhả.
+`--active-low` dành cho relay kích mức thấp. Demo `--gpio` còn dùng nút BCM27 mô phỏng
+ngã. Radar và SIM không được dùng cùng UART.
 
 A7680C cần nguồn và anten đúng bo mạch. Bật UART Pi, tắt serial login console
 trên UART modem, nối TX/RX chéo và chung GND; đối chiếu mức logic của chính bo
@@ -215,12 +252,13 @@ broker và số nhận tại Pi. Không đưa số thật/credentials vào Git.
 
 Sau khi kiểm tra thủ công mới cài unit vào `/etc/systemd/system/`, chạy
 `sudo systemctl daemon-reload`, `sudo systemctl enable --now radar-fall`, xem
-`journalctl -u radar-fall -f`. Mẫu khởi động GPIO/MQTT; thêm `--sim` ở `ExecStart`
-sau khi kiểm tra modem. Service không chờ Internet mới cho chạy cảnh báo cục bộ;
+`journalctl -u radar-fall -f`. Mẫu chạy `python -m src.main` với radar + GPIO + MQTT +
+SIM theo `SIM_MODE`; `SIM_MODE=internet` cần user của service có quyền sudo do
+`setup_sim_ppp.py`/`setup_wifi_probe.py` cấp (chạy lại với `--user radar`). Service không chờ Internet mới cho chạy cảnh báo cục bộ;
 MQTT tự reconnect. Dừng service trước khi probe để tránh cùng giữ UART/GPIO.
 
 Tài liệu giao thức: [Paho Python](https://eclipse.dev/paho/files/paho.mqtt.python/html/client.html),
 [MQTT 3.1.1](https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html),
 [A7680C của SIMCom](https://cn.simcom.com/product/A7680C.html).
 Yêu cầu từ Word cũ đã chuyển vào đây; không cần giữ Word/legacy để triển khai.
-MQTT 5.0, namespace nhiều thiết bị và PPP không nằm trong runtime hiện tại.
+MQTT 5.0 và namespace nhiều thiết bị không nằm trong runtime hiện tại.

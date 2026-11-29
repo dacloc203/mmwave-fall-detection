@@ -57,7 +57,8 @@ class Recorder:
 
     def __iter__(self):
         for frame in self.source:
-            self.frames.append(frame)
+            if frame is not None:   # None = radar đang nối lại (xm125 persistent)
+                self.frames.append(frame)
             yield frame
 
     def close(self):

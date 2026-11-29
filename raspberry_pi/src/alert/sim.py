@@ -1,4 +1,9 @@
-"""A7680C UART SMS/call fallback; only SimAlertWorker owns the modem port."""
+"""A7680C UART SMS/call (bản src cũ: gửi khi chưa có PUBACK).
+
+KHÔNG còn dùng trong runtime: core 2 dùng sim_alert.py / sim_modem.py / sim_internet.py
+(từ code_IOT) theo SIM_MODE. File này chỉ còn cho src/tools/hardware_check.py
+(--modem/--sms/--call: định danh A7680C, AT+CHUP/CLCC) và tests/test_sim.py.
+"""
 from datetime import datetime
 import logging
 import os

@@ -1,0 +1,45 @@
+{
+  "source": "/dev/ttyUSB0",
+  "model": "/home/pi/Desktop/radar-fall-detection/raspberry_pi/models/mobilenet_v2_radar.pt",
+  "device_id": "pi-01",
+  "window_frames": 64,
+  "stride_frames": 5,
+  "name": "2026-11-29_17-12-14",
+  "started": "2026-11-29T17:12:14",
+  "ended": "2026-11-29T17:13:09",
+  "frames": 502,
+  "duration_sec": 50.2,
+  "windows": 88,
+  "fall_threshold": 0.55,
+  "alarms": [
+    {
+      "end_sec": 43.9,
+      "prob": 0.9992
+    }
+  ],
+  "presence_checks": [
+    {
+      "alarm_sec": 43.9,
+      "at_alarm": [
+        37.3,
+        40.2,
+        75.8
+      ],
+      "at_alarm_occupied": false,
+      "peak": [
+        85.4,
+        42.1,
+        90.0
+      ],
+      "check_sec": 46.9,
+      "after": [
+        84.7,
+        23.8,
+        90.0
+      ],
+      "occupied": true,
+      "verdict": "còn người",
+      "gate_would": "giữ báo động"
+    }
+  ]
+}
