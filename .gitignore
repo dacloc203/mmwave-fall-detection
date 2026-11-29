@@ -46,8 +46,15 @@ ai/outputs/checkpoints/*/
 node_modules/
 .expo/
 
-# bản ghi radar thô (main.py --record)
-raspberry_pi/recordings/
+# Runtime cũ trước khi gộp vào raspberry_pi/src (2026-11-29): chỉ giữ trên máy để đối chiếu
+raspberry_pi/code_IOT/
+# Bản ghi radar (main.py --record): chỉ đưa lên Git nhãn + bản ghi thô đã gán nhãn để train lại
+# (.npy/.csv/.json, ~1.5 KB/frame). Ảnh .png, thu1-thu5 và _training_windows (tạo lại bằng
+# python -m src.tools.export_windows) chỉ ở trên máy.
+raspberry_pi/recordings/*
+!raspberry_pi/recordings/labels.json
+!raspberry_pi/recordings/2026-*/
+raspberry_pi/recordings/2026-*/*.png
 raspberry_pi/outputs/
 
 # Tài liệu chỉ lưu trên máy

@@ -181,11 +181,11 @@ class GpioTests(unittest.TestCase):
         with patch.dict(sys.modules, {'gpiozero': module}):
             incoming, reports = queue.Queue(), queue.Queue()
             network = Recorder()
-            manager = AlertManager(GpioActuators(leds=True), network)
+            manager = AlertManager(GpioActuators(leds=True, red_pin=25, green_pin=26), network)
             for msg in [('ready', .5, 1, 0., .5), ('window', 0, 6.4, .9, 0., 0.), ('done',)]:
                 incoming.put(msg)
             manager.run(incoming, reports)
-        self.assertEqual(set(devices), {16, 23, 24, 25})
+        self.assertEqual(set(devices), {16, 23, 24, 25, 26})  # nút, PWR_EN_SIM, relay, 2 LED
         self.assertTrue(all(d.owner == 'actuator' and d.closed for d in devices.values()))
         self.assertFalse(any(d.value for d in devices.values()))
         self.assertFalse(any(m[0] == 'error' for m in reports.queue))
@@ -358,42 +358,28 @@ class NetworkTests(unittest.TestCase):
         service.client.loop_stop = lambda: calls.append(('stop',))
         service.start(lambda command: None)
         service.close()
-        self.assertEqual(calls[0], ('connect', (service.broker, 1883), {'keepalive': 15}))
+        # Mặc định route ('wifi', ''): bind '' = để hệ điều hành chọn IP nguồn.
+        self.assertEqual(calls[0], ('connect', (service.broker, 1883), {'keepalive': 15, 'bind_address': ''}))
         self.assertEqual([c[0] for c in calls], ['connect', 'start', 'disconnect', 'stop'])
 
-    def test_sim_only_service_owns_one_worker_and_closes_it(self):
-        class Wifi:
-            def __init__(self):
-                self.stopping, self.ident, self.closed = threading.Event(), None, False
-            def start(self):
-                self.ident = 1
-            def snapshot(self):
-                return False
-            def close(self):
-                self.closed = True
-        class Sim(Wifi):
-            def __init__(self, phone, port, baud):
-                super().__init__()
-                self.config, self.jobs = (phone, port, baud), 0
+    def test_attached_sim_worker_receives_puback_timeout_fallback(self):
+        # Runtime không gắn sim_worker (SMS/gọi do alert/network.py theo SIM_MODE);
+        # hook vẫn giữ cho ai muốn gửi SMS khi broker không xác nhận.
+        class Sim:
+            jobs = 0
             def is_alive(self):
-                return self.ident is not None
-            def submit(self, **kwargs):
-                self.jobs += 1
                 return True
-            def snapshot(self):
-                return dict(pending=False, stage='idle')
-        with patch('raspberry_pi.src.alert.mqtt.WifiMonitor', Wifi), \
-             patch('raspberry_pi.src.alert.mqtt.SimAlertWorker', Sim):
-            service = MqttUplink(enabled=False, sim_phone='+84123456789', sim_port='modem', sim_baud=9600)
-            service.start(lambda command: None)
-            service.handle(dict(type='fall', state=dict(system_on=True, alarm_on=True, radar_connected=True)))
-            service.tick(time.monotonic())
-            service.close()
+            def submit(self, **kwargs):
+                Sim.jobs += 1
+                return True
+        service = MqttUplink(enabled=False, ack_timeout=1.)
+        service.sim_worker = Sim()
+        service.start(lambda command: None)
+        service.handle(dict(type='fall', state=dict(system_on=True, alarm_on=True, radar_connected=True)))
+        service.tick(time.monotonic() + 2)
+        service.close()
         self.assertIsNone(service.client)
-        self.assertEqual(service.sim_worker.config, ('+84123456789', 'modem', 9600))
-        self.assertEqual(service.sim_worker.jobs, 1)
-        self.assertTrue(service.sim_worker.closed and service.wifi.closed)
-        self.assertTrue(service.sim_worker.stopping.is_set() and service.wifi.stopping.is_set())
+        self.assertEqual(Sim.jobs, 1)
 
 
 class EntryPointTests(unittest.TestCase):
@@ -409,7 +395,11 @@ class EntryPointTests(unittest.TestCase):
         add_alert_arguments(parser)
         with patch.dict('os.environ', {'SIM_PHONE': '+84123456789'}):
             options = make_alert_options(parser.parse_args([]), parser)
-        self.assertFalse(options['gpio'] or options['mqtt'] or options['sim_phone'])
+        self.assertFalse(options['gpio'] or options['mqtt'] or options['sim'])
+        live = make_alert_options(parser.parse_args([]), parser, live=True)
+        self.assertTrue(live['gpio'] and live['mqtt'] and live['sim'])
+        console = make_alert_options(parser.parse_args(['--console']), parser, live=True)
+        self.assertFalse(console['gpio'] or console['mqtt'] or console['sim'])
 
     def test_policy_and_model_paths_survive_package_move(self):
         from raspberry_pi.src.sensor.sources import PI_ROOT, RECORDINGS
@@ -434,10 +424,9 @@ class EntryPointTests(unittest.TestCase):
 
     def test_radar_and_sim_cannot_share_serial_port(self):
         result = subprocess.run([sys.executable, '-m', 'raspberry_pi.src.main', '--radar',
-            '--port', '/dev/serial0', '--multiprocess', '--sim', '--sim-phone', '+84123456789'],
-            cwd=ROOT, capture_output=True, timeout=15)
+            '--port', '/dev/serial0'], cwd=ROOT, capture_output=True, timeout=30)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(b'cannot own the same serial port', result.stderr)
+        self.assertIn('không được dùng chung một cổng UART', result.stderr.decode())
 
 
 if __name__ == '__main__':

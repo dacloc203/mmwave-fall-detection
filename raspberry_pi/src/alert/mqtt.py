@@ -1,21 +1,29 @@
-"""Core-2 network service: heartbeat, QoS1/PUBACK tracking, ACK and SIM failover."""
+"""Core 2, thread network: MQTT tới app/bridge (dùng bởi alert/network.py).
+
+- Heartbeat system/heartbeat, theo dõi PUBACK QoS1 của radar/fall_alert, ACK bridge.
+- Đổi đường mạng (từ code_IOT/mqtt_app.py): set_network(('wifi'|'sim', IPv4 nguồn))
+  ngắt rồi nối lại MQTT, bind vào IP nguồn đã kiểm tra; None = đang đổi mạng, chưa gửi.
+- app/control/network (wifi/sim/auto): chỉ đưa vào hộp thư, network.py chuyển cho SIM worker.
+Callback MQTT chỉ xếp hàng; không ghi GPIO, không mở UART.
+Khi chưa có PUBACK quá ack_timeout: gọi sim_worker.submit() NẾU có gắn sim_worker
+(mặc định không gắn: SMS/gọi do alert/network.py quyết định theo SIM_MODE).
+"""
 from datetime import datetime, timezone
 import logging
 import math
-import os
 import queue
 import threading
 import time
 import uuid
 import json
 
+from .. import config
 from .bridge_ack import ALERT_STATE_TOPIC, HARDWARE_ACK_TOPIC, BridgeAck
 from .alert_delivery import FallDelivery
-from .sim import WifiMonitor, SimAlertWorker
 
 LOG = logging.getLogger('pi-fall.mqtt')
-BROKER = os.environ.get('MQTT_HOST', '15.134.228.181')
-DEVICE_ID = os.environ.get('DEVICE_ID', 'pi-01')
+BROKER = config.BROKER
+DEVICE_ID = config.DEVICE_ID
 
 
 class ConsoleUplink:
@@ -34,9 +42,9 @@ class ConsoleUplink:
 
 
 class MqttUplink:
-    def __init__(self, *, broker=BROKER, port=1883, device_id=DEVICE_ID,
-                 enabled=True, sim_phone="", sim_port="/dev/serial0", sim_baud=115200,
-                 heartbeat_sec=5., ack_timeout=10., clock=time.monotonic):
+    def __init__(self, *, broker=BROKER, port=config.PORT, device_id=DEVICE_ID, enabled=True,
+                 heartbeat_sec=config.HEARTBEAT_SECONDS, ack_timeout=config.MQTT_ACK_TIMEOUT,
+                 clock=time.monotonic):
         if not math.isfinite(heartbeat_sec) or heartbeat_sec < 1:
             raise ValueError('Heartbeat interval must be finite and >= 1 second')
         self.clock, self.heartbeat_sec = clock, heartbeat_sec
@@ -61,9 +69,15 @@ class MqttUplink:
         self.bridge = BridgeAck(device_id, self.delivery.cancel_before, clock)
         self.subscribe_mid = None
         self.broker, self.port, self.enabled = broker, port, enabled
-        self.sim_phone, self.sim_port, self.sim_baud = sim_phone, sim_port, sim_baud
         self.wifi = self.sim_worker = self.client = None
+        self.sim_status = None  # callable -> dict cho heartbeat (network.py gắn vào).
         self._command_sink = None
+        # Đường mạng đã kiểm tra: ('wifi'|'sim', IPv4 nguồn); '' = để hệ điều hành chọn.
+        # None: đang đổi mạng/chưa kiểm chứng -> không publish, không nối MQTT.
+        self.network_target = ('wifi', '')
+        self.network_active = ('wifi', '')
+        self.network_lock = threading.Lock()
+        self.network_request = None  # Hộp thư: yêu cầu mới nhất thắng.
         if enabled:
             import paho.mqtt.client as mqtt
             self.mqtt = mqtt
@@ -146,10 +160,52 @@ class MqttUplink:
         elif message.topic == "app/control/alert" and value == "dismiss":
             self.enqueue("silence")
         elif message.topic == "app/control/network":
-            if value == "wifi":
-                self.dirty.set()
-            else:
-                LOG.info("Ban nay dung Wi-Fi; khong xac nhan chuyen sang SIM.")
+            if getattr(message, 'retain', False):
+                LOG.warning("Bỏ lệnh mạng retained cũ; app cần publish retain=False.")
+                return
+            if value in ("wifi", "sim", "auto"):
+                with self.network_lock:
+                    self.network_request = value
+                LOG.info("App yêu cầu mạng %s; chờ chuyển và kiểm tra đường thực tế.", value)
+
+    def take_network_request(self):
+        """Thread network lấy yêu cầu; callback MQTT không chạy sudo hoặc chờ mạng."""
+        with self.network_lock:
+            value, self.network_request = self.network_request, None
+            return value
+
+    def set_network(self, target):
+        """target: snapshot SimInternetWorker ('wifi'|'sim', IPv4) hoặc None. Áp dụng ở tick()."""
+        if self.network_target != target:
+            self.network_target = target
+            self.ready.clear()
+            self.dirty.set()
+
+    def route_ready(self):
+        return self.network_target is not None and self.network_target == self.network_active
+
+    def _connect(self):
+        target = self.network_active
+        if not self.enabled or target is None:
+            return
+        LOG.info("Nối MQTT qua %s, bind IPv4 %s.", target[0], target[1] or '(tự chọn)')
+        self.client.connect_async(self.broker, self.port, keepalive=15, bind_address=target[1])
+        self.client.loop_start()
+        self._loop_started = True
+
+    def _apply_route(self):
+        """Đổi đường: gửi offline (chờ tối đa 2 s), ngắt, rồi nối lại qua IP nguồn mới.
+        Chặn thread network vài giây; thread actuator (relay/nút) không bị ảnh hưởng."""
+        if self.network_target == self.network_active:
+            return
+        if self.enabled and self._loop_started:
+            self._stop_mqtt()
+            self._loop_started = False
+        self.ready.clear()
+        self.connected.clear()
+        self.network_active = self.network_target
+        self._connect()
+        self.dirty.set()
 
     def set_radar_connected(self, connected):
         if self.radar_connected != connected:
@@ -201,7 +257,8 @@ class MqttUplink:
     def _fallback(self, event, reason):
         if self.sim_worker is None or not self.sim_worker.is_alive():
             if not self._fallback_warning:
-                LOG.error('MQTT alert unavailable/unconfirmed; SIM fallback is not configured or not running')
+                LOG.warning('Bản tin té ngã %s chưa được broker xác nhận (%s); còi vẫn báo. '
+                            'SMS/gọi do SIM_MODE quyết định (alert/network.py).', event.event_id, reason)
                 self._fallback_warning = True
             return False
         accepted = self.sim_worker.submit(event_id=event.event_id, reason=reason, occurred_at=event.occurred_at)
@@ -219,7 +276,8 @@ class MqttUplink:
                     model_ready=self.model_ready, last_result_age_sec=None if age is None else round(age, 3),
                     control_ready=self.ready.is_set(), pending_hardware_ack=self.bridge.pending_ack is not None,
                     delivery=self.delivery.snapshot(),
-                    sim=None if self.sim_worker is None else self.sim_worker.snapshot())
+                    sim=(self.sim_status() if self.sim_status is not None
+                         else None if self.sim_worker is None else self.sim_worker.snapshot()))
 
     def _reset_expired_transport(self):
         # Paho has no public cancel-publish API. Replacing the client discards its
@@ -232,10 +290,13 @@ class MqttUplink:
         self._generation += 1
         self.delivery.reset_transport()
         self.bridge.reset_transport()
-        if self.enabled and self._loop_started:
+        if self.enabled and self.client is not None and hasattr(self, 'mqtt'):
+            # Luôn thay client, kể cả khi đang đổi route (loop đã dừng): nếu không, lần
+            # nối lại sau đó sẽ phát lại bản tin đã hết hạn còn trong queue của client cũ.
+            was_started, self._loop_started = self._loop_started, False
             self._create_client()
-            self.client.connect_async(self.broker, self.port, keepalive=15)
-            self.client.loop_start()
+            if was_started:
+                self._connect()
         self.dirty.set()
 
     def service_mqtt(self, now):
@@ -246,16 +307,20 @@ class MqttUplink:
                 break
             if generation == self._generation:
                 self.delivery.acknowledge(mid)
-        self.bridge.service_ack(now, ready=self.ready.is_set(), publish=self._publish_hardware_ack)
+        if self.enabled:
+            self._apply_route()
+        route = self.route_ready()
+        self.bridge.service_ack(now, ready=route and self.ready.is_set(), publish=self._publish_hardware_ack)
         # Ethernet can still reach MQTT while Wi-Fi is disconnected. Prefer the
         # actual MQTT path; Wi-Fi is only an immediate-fallback hint when it is down.
         wifi_lost = (not self.connected.is_set() and self.wifi is not None
                      and self.wifi.snapshot() is False)
-        self.delivery.service(now, connected=self.enabled and self.connected.is_set(),
+        connected = self.enabled and route and self.connected.is_set()
+        self.delivery.service(now, connected=connected,
                               publish=self._publish_fall, fallback=self._fallback, wifi_lost=wifi_lost)
         if self.delivery.reset_required:
             self._reset_expired_transport()
-        if not self.enabled or not self.connected.is_set():
+        if not connected:
             return
         if self.dirty.is_set() and now - self.last_state_attempt >= .5:
             self.last_state_attempt = now
@@ -264,7 +329,7 @@ class MqttUplink:
                 self.publish('system/availability', 'online', True)
                 and self.publish('system/power', '1' if self.system_on else '0', True)
                 and self.publish('system/radar_status', 'connected' if self.system_on and self.radar_connected else 'disconnected', True)
-                and self.publish('system/network', 'wifi', True)
+                and self.publish('system/network', self.network_target[0], True)
             )
             if not success:
                 self.dirty.set()
@@ -278,7 +343,7 @@ class MqttUplink:
             if self.client.is_connected():
                 info = self.client.publish("system/availability", "offline", qos=1, retain=True)
                 info.wait_for_publish(timeout=2)
-        except (RuntimeError, ValueError):
+        except (RuntimeError, ValueError, OSError):
             LOG.exception("Khong xac nhan duoc ban tin offline.")
         finally:
             self.client.disconnect()
@@ -291,15 +356,9 @@ class MqttUplink:
 
     def start(self, command_sink):
         self._command_sink = command_sink
-        if self.sim_phone:
-            self.wifi = WifiMonitor()
-            self.sim_worker = SimAlertWorker(self.sim_phone, self.sim_port, self.sim_baud)
-            self.wifi.start()
-            self.sim_worker.start()
-        if self.enabled:
-            self.client.connect_async(self.broker, self.port, keepalive=15)
-            self.client.loop_start()
-            self._loop_started = True
+        # Khởi tạo async: không chờ Internet. network_target=None -> chờ route đã kiểm tra.
+        self.network_active = self.network_target
+        self._connect()
 
     def handle(self, event):
         state = event['state']
@@ -320,15 +379,5 @@ class MqttUplink:
         self.service_mqtt(now)
 
     def close(self):
-        if self.wifi is not None:
-            self.wifi.stopping.set()
-        if self.sim_worker is not None:
-            self.sim_worker.stopping.set()
-        try:
-            if self.client is not None:
-                self._stop_mqtt()
-        finally:
-            if self.wifi is not None and self.wifi.ident is not None:
-                self.wifi.close()
-            if self.sim_worker is not None and self.sim_worker.ident is not None:
-                self.sim_worker.close()
+        if self.client is not None:
+            self._stop_mqtt()

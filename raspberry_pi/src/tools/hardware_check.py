@@ -63,7 +63,9 @@ def mqtt_probe(host, port, timeout=15., transport='tcp'):
 def gpio_probe(seconds, active_low):
     from ..alert.gpio import GpioActuators
     commands = []
-    gpio = GpioActuators(leds=True, active_low=active_low)
+    from .. import config
+    leds = config.LED_RED_PIN is not None and config.LED_GREEN_PIN is not None
+    gpio = GpioActuators(leds=leds, active_low=active_low)
     try:
         gpio.start(lambda command, **values: commands.append(command))
         state = dict(system_on=True, alarm_on=True, radar_connected=True)
