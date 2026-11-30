@@ -19,7 +19,7 @@ WAVELENGTH = 3e8 / 60.5e9   # radar A121, 60.5 GHz
 
 # Cắt window và tạo ảnh
 WINDOW_SIZE = 64            # frame / window = 6.4 s
-STRIDE = 10                 # bước trượt = 1 s
+STRIDE = 10                 # dataset offline: bước trượt = 1 s (6 window/trial 12 s); Pi dùng 0.5 s riêng
 RESIZE_TO = 224             # kích thước ảnh cuối, khớp input MobileNetV2
 CLIP_PERCENTILES = (1.0, 99.0)
 

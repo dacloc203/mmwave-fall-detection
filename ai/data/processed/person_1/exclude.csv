@@ -1,8 +1,3 @@
-﻿trial_id,reason,
-nonfall_picking_up_007,không có tín hiệu động tác sau bíp (thu lại 2 lần vẫn hỏng),
-nonfall_sitting_down_013,không thấy động tác (vùng xa ~2.2 m),
-nonfall_picking_up_013,động tác trước bíp (0-2 s), sau bíp không có tín hiệu
-nonfall_picking_up_014,động tác trước bíp (0-2 s), sau bíp gần như không có tín hiệu
-nonfall_lying_down_013,không thấy động tác,
-nonfall_lying_down_014,động tác trước bíp (0-2 s), sau bíp không có tín hiệu
-nonfall_sitting_down_003,không có chuyển động thật (người dùng xác nhận qua ảnh duyệt 2026-09-28),
+﻿trial_id,reason
+fall_sitting_side_003,0
+fall_standing_side_007,0

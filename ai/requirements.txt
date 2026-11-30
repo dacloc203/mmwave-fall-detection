@@ -13,7 +13,7 @@ opencv-python==4.11.0.86
 matplotlib==3.10.3
 pandas==2.3.3
 
-# Huấn luyện + đánh giá (notebooks/train_model.py, review_model.ipynb)
+# Huấn luyện + đánh giá (notebooks/scripts/train_model.py, notebooks/model_eval.ipynb)
 torch==2.14.0
 torchvision==0.29.0
 scikit-learn==1.7.2

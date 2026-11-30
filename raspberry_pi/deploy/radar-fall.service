@@ -1,0 +1,25 @@
+[Unit]
+Description=Radar fall detection (XM125 / MobileNetV2 / GPIO / MQTT)
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=radar
+SupplementaryGroups=gpio dialout
+WorkingDirectory=/opt/radar-fall/raspberry_pi
+Environment=PYTHONUNBUFFERED=1
+Environment=RADAR_PORT=/dev/ttyUSB0
+EnvironmentFile=/etc/radar-fall.env
+# Cấu hình GPIO/MQTT/SIM_MODE/ngưỡng ở src/config.py. Radar + GPIO + MQTT + SIM luôn bật khi chạy thật.
+ExecStart=/opt/radar-fall/raspberry_pi/.venv/bin/python -m src.main --port ${RADAR_PORT}
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+KillMode=mixed
+# Dừng PPP qua SIM có thể mất tới ~72 s trước khi hạ PWR_EN_SIM.
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

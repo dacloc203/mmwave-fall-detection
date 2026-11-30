@@ -1,0 +1,187 @@
+# CLAUDE.md — ngữ cảnh cho các phiên Claude Code
+
+File này được Claude Code tự đọc khi mở hội thoại mới trong `raspberry_pi/`.
+Phần đầu là thông tin cố định của project; phần **Nhật ký** ghi lại thay đổi và kiểm tra của từng cuộc trò chuyện.
+
+## Quy tắc cập nhật file này (Claude phải làm)
+
+- Cuối mỗi cuộc trò chuyện có sửa code, chạy kiểm tra, hoặc chốt một quyết định: **thêm một mục mới vào đầu phần Nhật ký** (mới nhất ở trên), ghi ngày tuyệt đối (YYYY-MM-DD).
+- Mỗi mục gồm: yêu cầu của người dùng, file đã sửa, kiểm tra đã chạy + kết quả thật (đạt/lỗi), việc còn dở hoặc chưa kiểm chứng.
+- Chỉ ghi điều đã xảy ra thật; chưa test trên phần cứng thật thì ghi rõ "chưa thử".
+- Nếu thông tin ở phần cố định (lệnh chạy, cấu hình, quy ước) thay đổi thì sửa luôn phần đó, không chỉ ghi vào nhật ký.
+- Giữ ngắn gọn: mỗi mục khoảng 5–15 dòng. Trả lời bằng tiếng Việt.
+
+## Tổng quan project
+
+Phát hiện té ngã bằng radar Acconeer **XM125** (A121) + model **MobileNetV2** trên Raspberry Pi 4 (Pi OS 64-bit, Python 3.13, venv `raspberry_pi/.venv`). Repo gốc: `/home/pi/Desktop/radar-fall-detection`.
+
+Runtime duy nhất là **`src/`** (từ 2026-11-29). Chỉ chạy MỘT chương trình điều khiển GPIO cùng lúc.
+
+| Thư mục | Vai trò |
+|---|---|
+| `src/` | **Runtime đang dùng**, 3 process ghim core. Điểm vào `python -m src.main`; cấu hình tập trung `src/config.py`. Tài liệu: `README.md` |
+| `src/sensor/` | Core 0: XM125 (`xm125.py`), DSP cột Doppler, `Recorder` ghi frame thô |
+| `src/model/` | Core 1: spectrogram 6.4 s, MobileNetV2, policy |
+| `src/alert/` | Core 2: `manager.py` (dispatcher) + thread actuator `gpio.py` (relay BCM24, nút BCM16, PWR_EN_SIM BCM23) + thread network `network.py` (→ `mqtt.py`, `wifi_monitor.py`, `sim_internet.py`, `sms_network.py`, `sim_alert.py`, `sim_modem.py`); `keyboard.py` đọc ở main process |
+| `src/tools/` | plot_recording, replay, hardware_check, iot_demo, `setup_sim_ppp.py`, `setup_wifi_probe.py`, `export_windows.py` (xuất cửa sổ có nhãn từ `recordings/labels.json` → `recordings/_training_windows/`) |
+| `code_IOT/` | **Chỉ để đối chiếu trên máy**, không dùng nữa; đã `git rm --cached` + `.gitignore` (không lên GitHub) |
+| `models/` | Checkpoint `.pt` (+ `.policy.json` cho model `_final`) |
+| `recordings/` | Bản ghi radar: `<tên>/<tên>.npy` (frame I/Q `(N,64,3)` complex64), `.csv`, `.png`, `.json`. **`recordings/labels.json` = nhãn thật (ngã/không ngã, thời điểm ngã, báo nhầm) — cập nhật mỗi khi người dùng mô tả một lần test** |
+| `deploy/` | Mẫu systemd `radar-fall.service` (`python -m src.main --port ...`) + `radar-fall.env.example` |
+| `tests/` | Test của `src/` |
+
+## Lệnh thường dùng (chạy từ `raspberry_pi/`)
+
+```bash
+source .venv/bin/activate
+python -m src.main --keyboard              # chạy thật; q+Enter thoát (lưu bản ghi), s = tắt còi/ACK, r = Wi-Fi thật
+python -m src.main --keyboard --mock       # radar giả của exptool, không cần XM125
+python -m src.main --console --mock        # không mở GPIO/MQTT/SIM (thử an toàn)
+python -m src.main --record thu6 / --no-record
+python -m src.tools.iot_demo --keyboard    # chỉ core 2, f/s/w/r/q, mặc định console
+python -m src.main <tên> --multiprocess    # phát lại bản ghi
+python -m src.tools.plot_recording <tên>   # vẽ lại png của bản ghi
+cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/tests   # test src (~9 s, 91 test)
+```
+
+## Cấu hình hiện tại (`src/config.py`)
+
+- `SIMULATION_MODE = False` → radar + model thật; phím `f`/`w` bị khóa, `q`/`s`/`r` dùng được (cần `--keyboard`). `True` → chỉ core 2, ngã bằng `f`, relay/MQTT/SIM vẫn THẬT.
+- `SIM_MODE = "internet"`, `SIM_ALERT_ENABLED = False`; `DEVICE_ID` mặc định `pi-01`; broker `15.134.228.181:1883` (env `MQTT_HOST`).
+- GPIO BCM: `RELAY_PIN=24`, `BUTTON_PIN=16`, `PWR_EN_SIM=23`, LED chưa nối (`None`).
+- `RADAR_PORT=/dev/ttyUSB0`, `MODEL_PATH="models/mobilenet_v2_radar.pt"`, `FALL_THRESHOLD=0.55`, `CONFIRM_WINDOWS=3` (đổi từ 2 ngày 2026-11-29), `COOLDOWN_SECONDS=0`.
+- `HEARTBEAT_SECONDS=5`, `MQTT_ACK_TIMEOUT=10` (chỉ log, không tự SMS), `RECORD_ENABLED=True`, `RADAR_RETRY_SECONDS=5` (mất radar: thử lại mãi).
+
+## Quy ước quan trọng
+
+- Mỗi chức năng nằm đúng core: radar/DSP ở `sensor/`, model ở `model/`, mọi thứ IoT ở `alert/`.
+- Chỉ thread actuator (`gpio.py`) mở/ghi GPIO, kể cả PWR_EN_SIM; thread network chỉ gửi lệnh `sim_power_on/off`. Chỉ `AlertManager` đổi trạng thái. Khi dừng: tắt còi → đóng network (dừng PPP/SMS) → đóng actuator (hạ PWR_EN_SIM).
+- Stdin chỉ có ở main process: bàn phím gửi lệnh sang core 2 qua `control_q`.
+- `src/alert/sim.py` (SMS cũ theo PUBACK) chỉ còn cho `hardware_check`; runtime dùng `sim_alert.py`/`sim_modem.py`.
+- Cấu hình radar (`RADAR_SENSOR`, `RADAR_PROFILE`, `RADAR_PRF`) phải khớp lúc thu dữ liệu train.
+- Radar và modem SIM không được dùng chung cổng UART.
+- Bản ghi trong `recordings/` không được ghi đè (trùng tên → báo lỗi).
+- Chỉ commit khi người dùng yêu cầu.
+
+---
+
+## Nhật ký các cuộc trò chuyện
+
+### 2026-11-29 — Dọn git và push lên GitHub
+
+**Yêu cầu:** `code_IOT/` không lên GitHub nữa nhưng giữ trên máy; push phần còn lại. Người dùng chọn: push bản ghi thô đã gán nhãn + `CLAUDE.md`, commit + push thẳng `origin/main`.
+**Thay đổi:** `git rm -r --cached raspberry_pi/code_IOT` (21 file, file trên máy còn nguyên) + thêm vào `.gitignore` gốc (vẫn còn trong LỊCH SỬ git cũ). `.gitignore`: `raspberry_pi/recordings/*` trừ `labels.json` và `2026-*/` (bỏ `*.png`); `_training_windows/`, `thu1–5` vẫn chỉ trên máy. Trên PC: `python -m src.tools.export_windows` để tạo lại cửa sổ từ `.npy` + `labels.json`. README/CLAUDE.md ghi code_IOT chỉ trên máy.
+
+### 2026-11-29 — Gán nhãn bản ghi `14-32-51` (2 ngã thật, báo đúng cả 2)
+
+**Nhãn:** ngã 1 đỉnh 3.36 m/s lúc 51.2 s (`motion_sec=[50.5, 51.9]`, báo 54.9 s), ngã 2 đỉnh 2.39 m/s lúc 142.6 s (`[141.9, 143.0]`, báo 144.4 s), cả 2 về phía radar; còn lại không ngã (128.4 s P=0.70 → âm khó). Đưa vào **test** để tập test có 3 cú ngã (trước chỉ 1). Xuất lại: **train 928 (844 + 44 âm khó + 40 ngã), test 555 (509 + 14 âm khó + 32 ngã)**. Còn chưa nhãn: thu1–thu5.
+
+### 2026-11-29 — Chốt nhãn cuối bản ghi `17-42-52`
+
+**Người dùng xác nhận:** khuỵu chân ngã thật ~145 s (báo 145.4 s đúng); báo 140.9 s là SAI (trước khi ngã); vệt 2.7 m/s lúc ~141.5 s không phải ngã. **Nhãn:** thêm fall `motion_sec=[144.0, 145.5]` (đỉnh 2.49 m/s lúc 145.0 s), bỏ `ignore_sec`/`pending`. Xuất lại: 17-42-52 = 255 không ngã + 21 ngã (2 cú) + 15 bỏ qua; âm khó mới 139.9–142.9 s (P cũ 0.76–1.00); cửa sổ ngã 145.9–150.4 s (P cũ 0.70→0.00). **Tổng train 928 (844 + 44 âm khó + 40 ngã), test 261 (không đổi).**
+
+### 2026-11-29 — Phân tích + xuất thêm 2 bản ghi `17-41-28`, `17-42-52`
+
+**17-41-28 (20.8 s, không ngã):** bước vào chậm 7.5–9.9 s (≤0.8 m/s) rồi ra → P 0.85 sau 0.5 s im, báo nhầm 11.4 s (lối tắt cũ). **17-42-52 (151.6 s):** ngã thật đỉnh 3.15 m/s lúc 15.8 s → báo đúng 17.4 s; đi lại 22–137 s không báo nhầm; cuối: chuyển động RA XA radar 138.5–140 s → báo SỚM 140.9 s ngay khi đang chuyển động (kiểu lỗi mới, không cần khoảng im); sau đó 2 vệt giống ngã 141.0–141.9 s (2.7 m/s) và 144.0–145.5 s (2.5 m/s, báo 145.4 s).
+**Thay đổi:** `export_windows.py` hỗ trợ `ignore_sec` (bỏ qua cửa sổ chạm đoạn nhãn chưa rõ); `labels.json` thêm 2 bản ghi (split train), 17-42-52 `ignore_sec=[[138, 151.6]]` + mục `pending`. Xuất lại: train 908 (841 + 37 âm khó + 30 ngã), test 261 (không đổi). Ảnh mới chấm lại lệch 0.0000. `tests/` 91/91.
+**Chờ người dùng:** cú ngã cuối là vệt 141.5 s hay 144.8 s; 138.5–140 s là động tác gì → rồi bỏ `ignore_sec`, gán nhãn, xuất lại.
+
+### 2026-11-29 — Xuất dữ liệu bổ sung train từ bản ghi (`src/tools/export_windows.py`)
+
+**Yêu cầu:** tạo ~600 cửa sổ không ngã + ~15 ngã từ bản ghi, gán nhãn nhanh. Người dùng đề xuất chọn "ngã" theo P cao trong đoạn báo; đã giải thích và dùng quy tắc theo THỜI ĐIỂM NGÃ thật thay vì P (tránh chỉ học lại điều model biết; đoạn P cao ở bản ghi không ngã = mẫu âm khó).
+**Kết quả:** `python -m src.tools.export_windows` → `recordings/_training_windows/` (175 MB, git ignore): `windows.csv` (person_id=8, trial_id `fall|nonfall_live_<bản ghi>`, start_frame, npy_path, label, kind, split, recording, end_sec, prob_old_model) + `npy/` ảnh 224×224 float32 + `preview_falls.png`. Train: 623 (574 không ngã + 30 âm khó + 19 ngã, trong đó nhiều cửa sổ ngã model cũ chấm thấp); test (16:56, 17:12, 17:19): 261 (237 + 13 + 11). `labels.json` thêm `split`, `person_id`. Chấm lại ảnh xuất ra lệch ≤ 0.0001 so với lúc chạy. Test mới `tests/test_export_windows.py`; `tests/` 90/90. Chưa biết định dạng nhãn chính xác của pipeline train trên PC (`ai/`).
+
+### 2026-11-29 — Tạo `recordings/labels.json` (nhãn thật để train lại)
+
+**Nội dung:** 7 bản ghi hôm nay đã xác nhận: ngã thật 15:51 (đỉnh 43.4 s), 15:59 (18.7 s), 17:12 (41.5 s, ngã ra sau); không ngã + báo nhầm 16:01 (114.4), 16:33 (28.4, 60.9, 97.4), 16:56 (33.9), 17:19 (37.4). Thời điểm ngã ƯỚC LƯỢNG từ đỉnh vận tốc. Chưa rõ: `2026-11-29_14-32-51` (báo 54.9 s, 144.4 s) và thu1–thu5 → hỏi người dùng. Đề xuất giữ 16:56 + 17:19 + 17:12 làm tập kiểm tra, không đưa vào train.
+
+### 2026-11-29 — GỠ BỎ hoàn toàn cơ chế shadow "còn người"
+
+**Yêu cầu:** bỏ shadow, trả code về như trước khi thêm. Đã xóa `src/sensor/presence.py`, `src/alert/presence_check.py`, khối `PRESENCE_*` trong `config.py`; khôi phục message core0→1 `(seq, column)`, core1→2 `window` 6 phần tử, report `window` 7 phần tử, CSV 6 cột, JSON không còn `presence_checks`; bỏ test `PresenceShadowTests` và mục README. Bản ghi cũ có cột `dc_*` vẫn đọc được (plot dùng DictReader). Kết luận phân tích giữ ở các mục nhật ký bên dưới.
+
+### 2026-11-29 — Bản ghi `2026-11-29_17-19-58` (đi nhanh lại gần radar, không ngã): báo nhầm, shadow cũng không cứu
+
+**Kết quả:** chuyển động nhanh về phía radar 33.9–34.4 s (|v| 2.5 m/s) rồi im → P 0.52→1.00, báo 37.4 s (lối tắt cũ). Shadow: DC tăng ở 39.9–41.4 s dù không có Doppler (1.6 m: 31→69→76, có lẽ người đứng sát radar < 1 m) → "còn người" → gate cũng không chặn.
+**Tổng kết shadow:** chặn đúng 3 lần đi ra; sai với đi nhanh lại gần (17:19), nằm xuống (16:33 #3); không thấy người nằm yên sau ngã ra sau (17:12). ⇒ Chỉ số RMS dao động DC 3 điểm cự ly KHÔNG đủ tin cậy theo cả hai chiều; không bật chặn thật, không tinh chỉnh ngưỡng thêm. Hướng chính: train lại với mẫu âm đi vào/ra vùng. Đang chờ người dùng chọn giữ hay tắt shadow, và có làm quy trình thu dữ liệu + script gom bản ghi không.
+
+### 2026-11-29 — Bản ghi `2026-11-29_17-12-14` (đi ra khỏi vùng + ngã ra sau): shadow KHÔNG an toàn để chặn
+
+**Kết quả:** đi ra lúc ~28 s → model không báo (P max 0.56 một cửa sổ, K=3) — không liên quan shadow (shadow không bao giờ chặn). Ngã ra sau ~41.5 s → báo đúng 43.9 s (P=1.00).
+**Phát hiện:** shadow ra "còn người" chỉ nhờ cử động lúc 45–46 s (dc_1m=85); khi NẰM YÊN 43.4–45.9 s chỉ số 27–38 (1.0 m) / 37–42 (1.6 m) < ngưỡng 80/50 → nếu nằm yên lâu hơn sẽ là "phòng trống" → gate thật sẽ chặn ngã thật. Ngã ra sau = nằm xa radar (quanh/vượt 2.2 m, điểm đang bỏ qua vì nhiễu). ⇒ KHÔNG bật chặn thật; cần bản ghi nằm yên ≥10 s sau ngã ở nhiều vị trí + phòng trống; cân nhắc lọc theo nhịp thở thay vì RMS thô. Chưa sửa code.
+
+### 2026-11-29 — Thêm xác nhận "còn người" ở chế độ SHADOW (chỉ ghi log)
+
+**Thay đổi:** mới `src/sensor/presence.py` (core 0: `PresenceTracker`, RMS dao động DC 2 s mỗi điểm cự ly 1.0/1.6/2.2 m), `src/alert/presence_check.py` (core 2: `PresenceShadow`, lấy MAX trong 3 s sau báo động, so ngưỡng → còn người / phòng trống / không rõ, chỉ log). Message core0→1 thêm phần tử thứ 3 (chỉ số DC), core1→2 `window` thêm phần tử thứ 7, report `window` thêm phần tử thứ 8 + message `('presence', verdict)`; manager vẫn nhận message cũ 6 phần tử. CSV thêm cột `dc_1m, dc_1.6m, dc_2.2m`; JSON thêm `presence_checks`. Config: `PRESENCE_CHECK="shadow"`, `PRESENCE_WINDOW_SECONDS=2`, `PRESENCE_DELAY_SECONDS=3`, `PRESENCE_THRESHOLDS=(80, 50, None)`. README có mục.
+**Bài học:** lấy giá trị lúc +3 s là sai (15:59 người tự đứng dậy đi ra: 175→63) → dùng max.
+**Đánh giá offline (đúng code mới) trên 5 bản ghi:** 2 ngã thật → còn người (giữ) ✅; 3 lần đi ra khỏi vùng → phòng trống (chặn) ✅; nằm xuống 16:33 #3 → còn người (vẫn báo nhầm, gate không xử lý loại này). Ngưỡng chỉ từ 5 bản ghi; chưa có ngã nằm ngoài các điểm cự ly. `tests/` 91/91; phát lại 16:56 qua 3 process thấy log + CSV/JSON đúng. **Chưa thử trên radar thật; chưa có chế độ chặn thật.**
+
+### 2026-11-29 — Báo nhầm `recordings/2026-11-29_16-56-37` (đi lại gần, nhặt đồ, đi ra) + thử chỉ số "còn người"
+
+**Phân tích:** lúc nhặt đồ trong vùng P≈0.00 (model đúng); sau khi ra khỏi vùng (29.5 s) cửa sổ 27.5–33.9 s = 1.7 s chuyển động + 4.6 s im → P 0.69→1.00, báo 33.9 s. Cùng lỗi lối tắt "chuyển động ngắn rồi im".
+**Chỉ số dao động DC** (RMS của trung bình-theo-sweep trừ mức trung bình, cửa sổ 2–6 s, 3 điểm 1.0/1.6/2.2 m): phòng trống 16–48 / 13–31 / 19–89; nằm yên 16:33 = 14/**69**/41; nằm sau ngã 15:59 = **175**/21/33. Điểm 1.0 và 1.6 m tách được (chỉ 2 mẫu nằm), điểm 2.2 m nhiễu. Rủi ro: người ngã nằm ngoài 3 điểm cự ly → gate sẽ chặn nhầm ngã thật. Đề xuất chạy "shadow mode" (chỉ log) trước khi cho chặn. Chưa sửa code.
+
+### 2026-11-29 — Phân tích 3 lần báo nhầm (`recordings/2026-11-29_16-33-17`, không có ngã)
+
+**Hiện tượng:** báo ở 28.4 s (đi lại gần rồi ra), 60.9 s (đi ra xa rồi ra), 97.4 s (nằm xuống rồi dậy); P cao ỔN ĐỊNH 0.88–1.00 → `CONFIRM_WINDOWS=3` và ngưỡng không chặn được (ngã thật 15:51 chỉ P≈0.90).
+**Thí nghiệm trên model (sửa cửa sổ rồi chấm lại):** lấp khoảng im SAU bằng đi bộ → báo nhầm 0.99→0.27, 0.93→0.26 nhưng ngã thật giữ 0.97/0.90; lấp cả TRƯỚC+SAU → mọi cửa sổ (kể cả ngã thật) ~0; 2 s đi bộ kẹp giữa phòng trống → P=0.99/0.84. ⇒ model học lối tắt "im → đợt chuyển động ngắn → im" (shortcut learning): dữ liệu train là trial rời rạc (fall_*/nonfall_* x 7 người, không có đi vào/ra vùng), chuẩn hóa min-max từng cửa sổ xóa độ mạnh tín hiệu. Lọc vận tốc ≥2 m/s là SAI (ngã 15:51 chỉ 1.41 m/s). Hình ảnh đầu vào model: `recordings/2026-11-29_16-33-17/model_view_analysis.png`.
+**Hướng thử DC (thành phần tĩnh) để phân biệt nằm yên vs phòng trống:** có tín hiệu (điểm 1.6 m: nằm 77 vs trống 12–36) nhưng nhiễu tham chiếu lớn → cần bản ghi chuyên (phòng trống / nằm yên nhiều vị trí). Chưa sửa code.
+
+### 2026-11-29 — Đặt `CONFIRM_WINDOWS = 3`
+
+**Quyết định:** người dùng xác nhận bản ghi 15:51 (t=48.4 s) là ngã thật → chọn ngưỡng 0.55 + K=3 (không tăng ngưỡng). Sửa `src/config.py`. Mô phỏng trên CSV: báo đúng 15:51 (48.9 s) và 15:59 (21.4 s), bỏ báo nhầm 16:01; báo chậm thêm 0.5 s. `tests/` 88/88 đạt. **Chờ người dùng test lại trên radar thật.**
+
+### 2026-11-29 — Phân tích báo nhầm khi đi ra khỏi vùng quét (chưa sửa code)
+
+**Bản ghi:** `recordings/2026-11-29_15-59-22` (ngã thật, báo t=20.9 s), `2026-11-29_16-01-45` (đi lại rồi ra khỏi vùng, báo nhầm t=114.4 s, P=0.56), `2026-11-29_15-51-17` (báo t=48.4 s, chưa rõ có ngã không).
+**Kết luận:** sau khi trừ DC, người nằm yên và "không có ai" đều là phổ trống → cửa sổ "chuyển động rồi im" giống ngã. Ngã thật: đỉnh |v| ~2.6–2.8 m/s rồi im, P cao ỔN ĐỊNH 5 cửa sổ (0.76–0.97). Đi ra: |v| ≤ 1.8 m/s, P DAO ĐỘNG (0.84/0.10/0.55/0.61/0.23/0.79/0.56), đủ 2 cửa sổ liền ≥ 0.55 nên báo. Vùng quét chỉ ~1.0–2.2 m (start_point 400, 3 điểm, step 240).
+**Mô phỏng luật trên CSV:** `CONFIRM_WINDOWS=3` (ngưỡng 0.55) giữ báo đúng (trễ +0.5 s), bỏ báo nhầm, vẫn báo ở 15:51; ngưỡng ≥0.6 + K=3 thì mất báo 15:51. Chỉ dựa trên 3 bản ghi → cần thêm dữ liệu "đi ra khỏi vùng" làm mẫu âm khi train lại.
+
+### 2026-11-29 — Radar mất kết nối: thử lại mãi như code_IOT
+
+**Vấn đề (phát hiện khi rà lại sau gộp):** `src/sensor/xm125.py` chỉ nối lại 5×3 s rồi `return` → cả chương trình thoát mã 0 (tắt còi/MQTT, systemd `on-failure` không khởi động lại); radar chưa cắm lúc khởi động → thoát lỗi. code_IOT thử lại mỗi 5 s mãi mãi.
+**Sửa:** `Xm125Source(persistent=True)` (dùng trong `src.main`): mở/nối lại mỗi `RADAR_RETRY_SECONDS=5` (mới trong `config.py`) mãi mãi, yield `None` mỗi 0.5 s khi chờ để vẫn dừng được bằng q/SIGTERM; `workers.sensor_worker` và `sources.Recorder` bỏ qua `None`. `hardware_check`/CLI xm125 giữ hành vi cũ (`persistent=False`). exptool có timeout đọc nên rút radar thì `get_next()` báo lỗi, không treo (đã đọc mã exptool). README có mục "Mất radar".
+**Kiểm tra:** `tests/` 88/88 (thêm 2 test: chưa cắm → cắm → rút → cắm lại; sensor worker dừng được khi chỉ có `None`). Chạy thật `--console --port /dev/ttyKHONGCO --keyboard` 30 s: không thoát, log thử lại, watchdog core 2 báo sau 10 s, q thoát ~2 s, không tạo thư mục bản ghi rỗng. **Chưa thử** rút/cắm XM125 thật.
+
+### 2026-11-29 — Bỏ dòng in từng cửa sổ khi chạy radar
+
+**Yêu cầu:** không in `window N end t=... P(fall)=...` lúc chạy; đã có trong `.csv`.
+**Sửa:** `src/main.py` `run_multiprocess(print_windows=...)`: chạy radar không in từng cửa sổ, chỉ log `WARNING [main]: BÁO ĐỘNG NGÃ ...` khi báo ngã; phát lại bản ghi vẫn in như cũ.
+**Kiểm tra:** `tests/` 86/86 đạt; chạy `--mock --console --keyboard` không còn dòng window.
+
+### 2026-11-29 — Sửa mất log INFO của core 0/1/2 sau khi gộp vào `src/`
+
+**Vấn đề (người dùng báo):** chạy `python -m src.main` không thấy log chế độ SIM/MQTT/app như code_IOT. **Nguyên nhân:** process con tạo bằng `spawn` không thừa hưởng `logging.basicConfig(INFO)` của main → chỉ in WARNING (đã tái hiện bằng script nhỏ).
+
+**Sửa:** `src/workers.py` thêm `setup_logging()` gọi đầu sensor/inference/alert worker (nhãn `[core0 sensor]`, `[core1 model]`, `[core2 alert]`), `describe_alert_options()` in dòng "Core 2 sẵn sàng" (chân GPIO, MQTT broker/device_id, SIM_MODE); `src/main.py` log chế độ radar/model/ngưỡng/bản ghi, nhãn `[main]`, mô phỏng log tương tự.
+
+**Kiểm tra:** `tests/` 86/86 đạt; chạy `--mock --console --mqtt --broker 127.0.0.1 --keyboard` thấy log INFO/WARNING của core 2 (nối MQTT, tắt còi, ACK). Chưa thử với broker/SIM thật.
+
+### 2026-11-29 — Gộp `code_IOT/` vào `src/` theo đúng core (core 2 → `src/alert/`)
+
+**Yêu cầu:** chuyển chức năng core 2 (thread actuator + thread network) của code_IOT vào `src/alert`, phần khác vào đúng folder; code_IOT không chạy độc lập nữa. Người dùng chọn: giữ hành vi code_IOT + thêm heartbeat/PUBACK của src; cấu hình ở `src/config.py`; **giữ code_IOT để đối chiếu** (không xóa).
+
+**Thay đổi:** mới `src/config.py`, `src/alert/{network,keyboard,wifi_monitor,sim_internet,sms_network,sim_alert,sim_modem}.py` (5 file SIM/Wi-Fi chép từ code_IOT, chỉ đổi import), `src/tools/setup_sim_ppp.py`, `setup_wifi_probe.py`, `tests/test_iot_core2.py` (19 test). Sửa `alert/gpio.py` (chân 24/16/23, PWR_EN_SIM), `alert/mqtt.py` (đổi route bind IP, `app/control/network`, `system/network` wifi|sim, bỏ SMS theo PUBACK), `alert/manager.py` (lệnh sim_power/wifi_override, control_q, đóng network trước actuator), `workers.py` (SIGTERM, backend mới), `main.py` (viết lại: chế độ thật/mô phỏng/phát lại, `--keyboard`, `--console`, tự ghi bản ghi + `.json`), `sensor/xm125.py` (đọc config), `tools/iot_demo.py`, `tools/hardware_check.py`, `deploy/*`, `requirements.txt`, `README.md`, banner `code_IOT/README.md`, 5 test cũ trong `tests/test_runtime.py`.
+
+**Sửa lỗi kèm:** phím gõ liền nhau (s rồi q) bị kẹt do `select`+`readline` (lỗi có từ code_IOT) → đọc thẳng fd.
+
+**Kiểm tra:** `tests/` 86/86 đạt; `code_IOT/tests` 33/33 vẫn đạt. Chạy thật 3 process `--mock --console --keyboard` + model thật: q lưu đủ npy/csv/json/png, tên tự đặt theo giờ; SIGTERM dừng êm và lưu bản ghi; `iot_demo` f/s/q đúng. **Chưa thử** với GPIO/MQTT/PPP/SMS thật (không chạy không `--console`) và chưa thử với XM125 thật. Chưa commit.
+
+**Khác code_IOT:** bản tin ngã QoS1 (trước QoS0); tắt hệ thống từ app chỉ disarm, không đóng radar; bỏ lọc kết quả cũ >3 s (dùng watchdog 10 s của src); systemd `TimeoutStopSec=120`.
+
+### 2026-11-29 — Lưu tín hiệu radar vào `recordings/` khi thoát `code_IOT/main.py`
+
+**Yêu cầu:** ghi lại tín hiệu radar thu được, lưu vào `recordings/` sau khi thoát `main.py` (nhấn q).
+
+**Thay đổi:**
+- Mới `code_IOT/recorder.py` (`SessionRecorder`): giữ frame + kết quả model trong RAM (~5.5 MB/giờ), `save()` ghi `<tên>.npy`, `.csv` (`window,end_sec,prob,fired,ms_img,ms_model,time`), `.json` (thời gian, số frame, frame mất, các lần báo ngã), `.png` (qua `src.tools.plot_recording`, cần matplotlib). Định dạng trùng `src/main.py --record` (như thu1…thu5).
+- `radar_adapter.py`: `Xm125Reader(recorder=...)` ghi frame thô và số frame mất.
+- `fall_detection.py`: `RadarWorker` ghi P(fall) + thời gian xử lý từng cửa sổ; `FallDetector.poll` đánh dấu `fired`; `FallDetector.close()` gọi `recorder.save()` (chạy cả khi q, Ctrl+C, SIGTERM).
+- `main.py`: thêm `--record TEN` (mặc định tên theo giờ bắt đầu, vd. `2026-11-29_14-30-05`) và `--no-record`; `config.py`: `RECORD_ENABLED`, `RECORDINGS_DIR`; README code_IOT có mục "Ghi lại tín hiệu radar"; test mới `RecorderTests`.
+
+**Kiểm tra:** unittest code_IOT 33/33 đạt. Chạy thử `FallDetector` với `--mock-radar` + model thật 12 s → lưu 114 frame, 10 cửa sổ, đủ 4 file. **Chưa thử với XM125 thật.** Chưa commit.
+
+**Hạn chế đã biết:** kill -9/mất điện thì mất bản ghi của lần chạy đó; frame radar báo mất không có trong `.npy`; chế độ mô phỏng không ghi.
+
+**Hỏi đáp trong phiên:** `--keyboard` chỉ bật đọc phím (không phải mô phỏng); `--device-id pi-01` không cần vì đã là mặc định. Tạo file CLAUDE.md này.
+
+**Ghi chú git:** trước phiên này đã có sẵn thay đổi chưa commit trong `code_IOT/` (README, config, fall_detection, main, radar_adapter, requirements, tests, `radar_dsp.py` chưa track) từ công việc trước.

@@ -5,17 +5,71 @@ __pycache__/
 .venv/
 venv/
 
+# Cấu hình cá nhân và thông tin đăng nhập (không đưa lên GitHub)
+/.claude/
+/CLAUDE.md
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+!mobile_app/FallDetectApp/android/app/debug.keystore
+*-firebase-adminsdk-*.json
+
 # Dữ liệu sinh ra (tạo lại bằng image_preprocessing.py + window_selection.py),
 # NHƯNG giữ các file ghi tay trong processed/person_<id>/
 ai/data/processed/*
+!ai/data/processed/trials.csv
+!ai/data/processed/windows.csv
+!ai/data/processed/dataset.json
 !ai/data/processed/person_*/
 ai/data/processed/person_*/*
 !ai/data/processed/person_*/exclude.csv
 !ai/data/processed/person_*/window_overrides.csv
+!ai/data/processed/person_*/window_selection_config.json
+# Chia sẻ ảnh đầu vào model để PC khác pull về train trực tiếp.
+# PNG, phổ FULLTRIAL và log tạm vẫn chỉ lưu trên máy tạo dữ liệu.
+!ai/data/processed/person_*/*/
+ai/data/processed/person_*/*/*
+!ai/data/processed/person_*/*/*_spec_*.npy
+# Bản lưu dataset stride 0.5 s trước khi chuyển processed sang stride 1 s
+ai/data/processed_05s/
 ai/outputs/figures/
+# Bỏ qua checkpoint của lần train mới. Các checkpoint từng được Git theo dõi
+# vẫn được giữ để máy khác có thể review/replay các bộ model hiện có.
+ai/outputs/checkpoints/*/
 # React Native / Expo
 node_modules/
 .expo/
 
-# bản ghi radar thô (main.py --record)
-raspberry_pi/recordings/
+# Runtime cũ trước khi gộp vào raspberry_pi/src (2026-11-29): chỉ giữ trên máy để đối chiếu
+raspberry_pi/code_IOT/
+# Bản ghi radar (main.py --record): chỉ đưa lên Git nhãn + bản ghi thô đã gán nhãn để train lại
+# (.npy/.csv/.json, ~1.5 KB/frame). Ảnh .png, thu1-thu5 và _training_windows (tạo lại bằng
+# python -m src.tools.export_windows) chỉ ở trên máy.
+raspberry_pi/recordings/*
+!raspberry_pi/recordings/labels.json
+!raspberry_pi/recordings/2026-*/
+raspberry_pi/recordings/2026-*/*.png
+raspberry_pi/outputs/
+
+# Tài liệu chỉ lưu trên máy
+/sensors-26-02650.pdf
+/s11063-026-11851-4.pdf
+/she2021.pdf
+
+# Regenerable deployment replay caches and notebook runtime files
+ai/outputs/logs/deployment_s05_inputs/
+ai/outputs/logs/*_s05/replay_chunks/
+ai/outputs/logs/deployment_s05_progress.log
+ai/outputs/logs/.notebook_runtime/
+
+# Compact notebook replay outputs (keep policies, summary and provenance in Git)
+ai/outputs/postprocessing/.cache/
+ai/outputs/postprocessing/*/validation_probs.csv
+ai/outputs/postprocessing/*/test_probs.csv
+ai/outputs/postprocessing/*/validation_search.csv
