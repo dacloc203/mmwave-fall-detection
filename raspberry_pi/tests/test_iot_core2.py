@@ -19,13 +19,13 @@ sys.path.insert(0, str(ROOT))
 from raspberry_pi.src import config
 from raspberry_pi.src.alert import keyboard as keyboard_mod
 from raspberry_pi.src.alert import network as network_mod
-from raspberry_pi.src.alert import sim_alert, sim_internet, sim_modem
+from raspberry_pi.src.alert.sim import internet as sim_internet, modem as sim_modem, sms_alert as sim_alert
 from raspberry_pi.src.alert.gpio import GpioActuators
 from raspberry_pi.src.alert.keyboard import KeyboardSimulation, forward
 from raspberry_pi.src.alert.manager import AlertManager
-from raspberry_pi.src.alert.mqtt import MqttUplink
+from raspberry_pi.src.alert.mqtt.client import MqttUplink
 from raspberry_pi.src.alert.network import NetworkBackend
-from raspberry_pi.src.alert.sms_network import CallSmsNetworkMonitor
+from raspberry_pi.src.alert.sim.sms_network import CallSmsNetworkMonitor
 
 
 class Clock:
@@ -260,10 +260,10 @@ class NetworkBackendTests(unittest.TestCase):
                               start=lambda: None, close=lambda: None)
         with ExitStack() as stack:
             stack.enter_context(patch('raspberry_pi.src.alert.wifi_monitor.WifiMonitor', FakeWifi))
-            stack.enter_context(patch('raspberry_pi.src.alert.sms_network.WifiInternetMonitor', lambda: wan))
-            stack.enter_context(patch('raspberry_pi.src.alert.sim_alert.create_sim_alert_worker', lambda: sim_worker))
+            stack.enter_context(patch('raspberry_pi.src.alert.sim.sms_network.WifiInternetMonitor', lambda: wan))
+            stack.enter_context(patch('raspberry_pi.src.alert.sim.sms_alert.create_sim_alert_worker', lambda: sim_worker))
             if internet is not None:
-                stack.enter_context(patch('raspberry_pi.src.alert.sim_internet.SimInternetWorker',
+                stack.enter_context(patch('raspberry_pi.src.alert.sim.internet.SimInternetWorker',
                                           lambda broker, port: internet))
             backend = NetworkBackend(mqtt=False, sim=True, sim_mode=sim_mode)
         commands = []

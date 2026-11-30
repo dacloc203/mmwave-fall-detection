@@ -1,5 +1,5 @@
 """Shared checks and causal alarm evaluation for training logs and notebooks."""
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from itertools import product
 import json
@@ -189,6 +189,139 @@ def event_summary(rows):
             "median_latency_sec": float(latencies.median()) if len(latencies) else np.nan}
 
 
+def trial_metrics(tp, fp, n_fall, n_nonfall):
+    """Binary metrics for one decision per trial, also used by validation sweeps."""
+    fn, tn = n_fall - tp, n_nonfall - fp
+    return dict(tp=tp, fp=fp, fn=fn, tn=tn, recall=tp / max(n_fall, 1),
+                precision=tp / np.maximum(tp + fp, 1),
+                f1=2 * tp / np.maximum(2 * tp + fp + fn, 1),
+                accuracy=(tp + tn) / max(n_fall + n_nonfall, 1))
+
+
+def summarize_trial_decisions(rows):
+    events = event_summary(rows)
+    return events | trial_metrics(events["detected"], events["nonfall_alarm_trials"],
+                                  events["n_fall"], events["n_nonfall"])
+
+
+def score_selected_windows(bundle, stream, seed):
+    """Choose CNN thresholds on validation and score one decision per selected window."""
+    from sklearn.metrics import (
+        accuracy_score, confusion_matrix, f1_score, precision_recall_curve, precision_score, recall_score,
+    )
+
+    keys = ["trial_id", "window_id"]
+    selected = bundle.windows.loc[bundle.windows.selected.eq(1), keys]
+    validation = validate_stream(bundle.validation[seed], bundle, "val").merge(
+        selected, on=keys, validate="many_to_one")
+    policies = []
+    for fold in sorted(bundle.split.fold.unique()):
+        group = validation.loc[validation.fold.eq(fold)]
+        if group.label_id.nunique() != 2:
+            raise ValueError(f"Fold {fold} needs both classes in window validation")
+        precision, recall, thresholds = precision_recall_curve(group.label_id, group.prob)
+        precision, recall = precision[:-1], recall[:-1]
+        f1 = np.divide(2 * precision * recall, precision + recall,
+                       out=np.zeros_like(precision), where=(precision + recall) > 0)
+        best = np.lexsort((thresholds, recall, f1))[-1]
+        policies.append(dict(fold=fold, threshold=thresholds[best], validation_f1=f1[best]))
+
+    policies = pd.DataFrame(policies)
+    test = validate_stream(stream, bundle, "test").merge(selected, on=keys, validate="one_to_one")
+    test = test.merge(policies, on="fold", validate="many_to_one")
+    label, predicted = test.label_id, test.prob.ge(test.threshold)
+    tn, fp, fn, tp = confusion_matrix(label, predicted, labels=[0, 1]).ravel()
+    summary = dict(n_windows=len(test), tn=tn, fp=fp, fn=fn, tp=tp,
+                   accuracy=accuracy_score(label, predicted),
+                   precision=precision_score(label, predicted, zero_division=0),
+                   recall=recall_score(label, predicted, zero_division=0),
+                   f1=f1_score(label, predicted, zero_division=0))
+    return summary, policies
+
+
+def _alarm_intervals(probs, consecutive, thresholds):
+    """Candidate index intervals [lo, hi) for each possible emission in a run."""
+    # At the Kth window of an episode, all K scores must be >= the threshold.
+    # The score before those K windows must be strictly below it, if present.
+    following_min = np.lib.stride_tricks.sliding_window_view(probs, consecutive).min(axis=1)
+    previous = np.r_[-np.inf, probs[:-consecutive]]
+    lo = np.searchsorted(thresholds, previous, side="right")
+    hi = np.searchsorted(thresholds, following_min, side="right")
+    return lo, hi
+
+
+def search_trial_f1(prepared):
+    """Search every validation-induced threshold interval and feasible K.
+
+    Count the same emissions as EventAlarm with its two-parameter rule
+    (zero cooldown, release and merge gap). Reduce the search to one row per K.
+    """
+    n_fall = sum(t["label_id"] for t in prepared)
+    n_nonfall = len(prepared) - n_fall
+    if not n_fall or not n_nonfall:
+        raise ValueError("Trial F1 selection needs both classes in validation")
+    trials = []
+    for trial in prepared:
+        # A missing observation breaks a consecutive run, as in EventAlarm.
+        breaks = np.flatnonzero(np.diff(trial["times"]) > 1.5 * trial["stride_sec"]) + 1
+        runs = list(zip(np.split(trial["probs"], breaks), np.split(trial["times"], breaks)))
+        trials.append((trial["label_id"], trial["event_time_sec"], runs))
+    upper = np.unique(np.r_[np.concatenate([t["probs"] for t in prepared]), 1.])
+    lower = np.r_[0., upper[:-1]]
+    midpoints = lower + (upper - lower) / 2
+    thresholds = np.where(midpoints > lower, midpoints, upper)
+    n_thresholds = len(thresholds)
+    max_consecutive = max(len(probs) for _, _, runs in trials for probs, _ in runs)
+    order = ["f1", "recall", "false_alarms", "consecutive", "interval_width", "threshold_on"]
+    ascending = [False, False, True, True, False, True]
+    best_by_k = []
+    for k in range(1, max_consecutive + 1):
+        tp = np.zeros(n_thresholds, dtype=int)
+        fp = np.zeros_like(tp)
+        false_alarms = np.zeros_like(tp)
+        for label, event_time, runs in trials:
+            matched = np.zeros(n_thresholds + 1, dtype=int)
+            false = np.zeros_like(matched)
+            for probs, times in runs:
+                if len(probs) < k:
+                    continue
+                lo, hi = _alarm_intervals(probs, k, thresholds)
+                valid = lo < hi
+                after_event = (times[k - 1:] >= event_time) if label else np.zeros_like(valid)
+                for counts, mask in ((matched, valid & after_event), (false, valid & ~after_event)):
+                    np.add.at(counts, lo[mask], 1)
+                    np.add.at(counts, hi[mask], -1)
+            false_counts = np.cumsum(false[:-1])
+            false_alarms += false_counts
+            if label:
+                tp += np.cumsum(matched[:-1]) > 0
+            else:
+                fp += false_counts > 0
+        table = pd.DataFrame(dict(threshold_on=thresholds, consecutive=k,
+                                  interval_width=upper - lower, thresholds_tested=n_thresholds,
+                                  false_alarms=false_alarms, **trial_metrics(tp, fp, n_fall, n_nonfall)))
+        best_by_k.append(table.sort_values(order, ascending=ascending).iloc[[0]])
+    table = pd.concat(best_by_k, ignore_index=True)
+    chosen = table.sort_values(order, ascending=ascending).iloc[0]
+    policy = AlarmConfig(float(chosen.threshold_on), int(chosen.consecutive))
+    replayed = summarize_trial_decisions(evaluate_trials(prepared, policy))
+    if any(replayed[key] != chosen[key] for key in ("tp", "fp", "false_alarms")):
+        raise ValueError("Validation sweep differs from the shared alarm rule")
+    return policy, table
+
+
+def select_f1_policies(bundle):
+    """Lock one trial-F1 policy per validation fold."""
+    policies, tables = [], []
+    for seed in bundle.seeds:
+        stream = validate_stream(bundle.validation[seed], bundle, "val")
+        for fold, group in stream.groupby("fold"):
+            policy, table = search_trial_f1(prepare_trials(group, bundle))
+            policies.append(dict(seed=seed, fold=int(fold), method="optimized", **asdict(policy)))
+            tables.append(table.assign(seed=seed, fold=int(fold)))
+    return pd.DataFrame(policies), pd.concat(tables, ignore_index=True)
+
+
 def choose_candidate(table, min_recall=None, objective="balanced_accuracy"):
     """Choose on validation using an explicit, predeclared objective.
 
@@ -210,7 +343,7 @@ def choose_candidate(table, min_recall=None, objective="balanced_accuracy"):
     return pool.sort_values(order, kind="stable", na_position="last").iloc[0]
 
 
-def search(prepared, candidates, min_recall=None, objective="balanced_accuracy"):
+def search(prepared, candidates, min_recall=None, objective="balanced_accuracy", *, plateau_tolerance=0.0):
     records = []
     for policy in dict.fromkeys(candidates):
         records.append(asdict(policy) | event_summary(evaluate_trials(prepared, policy)))
@@ -218,32 +351,62 @@ def search(prepared, candidates, min_recall=None, objective="balanced_accuracy")
     # Store the effective off-threshold explicitly, including the basic rule.
     table["threshold_off"] = pd.to_numeric(table.threshold_off).fillna(table.threshold_on)
     table["target_met"] = table.event_recall >= min_recall if objective == "recall_target" else None
-    chosen = choose_candidate(table, min_recall, objective)
+    pool = table
+    if plateau_tolerance:
+        if objective != "balanced_accuracy" or not 0 < plateau_tolerance < 1:
+            raise ValueError("Plateau tolerance must be in (0, 1) for balanced accuracy")
+        if not np.isfinite(table.balanced_accuracy).all():
+            raise ValueError("Balanced selection needs both classes in validation")
+        table["within_ba_band"] = table.balanced_accuracy >= table.balanced_accuracy.max() - plateau_tolerance - 1e-12
+        table["near_optimal_neighbors"] = 0
+        for _, group in table.groupby("cooldown_sec"):
+            grid = group.pivot(index="threshold_on", columns="consecutive", values="within_ba_band")
+            grid = grid.sort_index().sort_index(axis=1).eq(True).astype(int)
+            neighbors = sum(grid.shift(step, axis=axis, fill_value=0)
+                            for axis in (0, 1) for step in (-1, 1))
+            table.loc[group.index, "near_optimal_neighbors"] = [
+                neighbors.at[row.threshold_on, row.consecutive] for row in group.itertuples()
+            ]
+        eligible = table[table.within_ba_band]
+        pool = eligible[eligible.near_optimal_neighbors.eq(eligible.near_optimal_neighbors.max())]
+    chosen = choose_candidate(pool, min_recall, objective)
     fields = {k: chosen[k] for k in asdict(candidates[0])}
     fields["consecutive"] = int(fields["consecutive"])
     fields["threshold_off"] = None if pd.isna(fields["threshold_off"]) else float(fields["threshold_off"])
     return AlarmConfig(**fields), table, bool(chosen.target_met) if objective == "recall_target" else None
 
 
+def discover_experiments(root, out, seed=0):
+    """List saved variants. A variant with some artifacts must be complete."""
+    root = Path(root).resolve()
+    folder = root / 'ai/outputs/logs' / out
+    models = root / 'ai/outputs/checkpoints' / out
+    split = pd.read_csv(folder / 'split.csv')
+    experiments = []
+    for experiment in ('baseline', 'radar_specaug'):
+        prefix = results_prefix(experiment, seed)
+        required = [folder / f'{prefix}_{key}.csv' for key in
+                    ('fold_metrics', 'histories', 'stream_probs', 'val_stream_probs')]
+        required += [models / f'{prefix}_fold{fold}.pt' for fold in sorted(split.fold.unique())]
+        missing = [str(p.relative_to(root)) for p in required if not p.is_file()]
+        if len(missing) == len(required):
+            continue
+        if missing:
+            raise FileNotFoundError(f'Incomplete retained run {out}/{experiment}: {missing}')
+        experiments.append(experiment)
+    return experiments
+
+
 def discover_runs(root=ROOT, seed=0):
-    """Find retained, complete runs; do not rank models using test scores."""
+    """Find retained runs with at least one complete variant."""
     root = Path(root).resolve()
     names = []
     for folder in sorted((root / 'ai/outputs/logs').iterdir()):
         models = root / 'ai/outputs/checkpoints' / folder.name
         if not folder.is_dir() or not models.is_dir() or not (folder / 'split.csv').is_file():
             continue
-        split = pd.read_csv(folder / 'split.csv')
-        required = []
-        for experiment in ('baseline', 'radar_specaug'):
-            prefix = results_prefix(experiment, seed)
-            required += [folder / f'{prefix}_{key}.csv' for key in
-                         ('fold_metrics', 'histories', 'stream_probs', 'val_stream_probs')]
-            required += [models / f'{prefix}_fold{fold}.pt' for fold in sorted(split.fold.unique())]
-        missing = [str(p.relative_to(root)) for p in required if not p.is_file()]
-        if missing:
-            raise FileNotFoundError(f'Incomplete retained run {folder.name}: {missing}')
-        names.append(folder.name)
+        if discover_experiments(root, folder.name, seed):
+            names.append(folder.name)
     if not names:
         raise FileNotFoundError('No complete matching logs/checkpoints folders remain')
     return names
@@ -285,8 +448,8 @@ def checkpoint_inventory(bundle):
     return pd.DataFrame(rows)
 
 
-def select_policies(bundle, settings=None):
-    """Joint search on validation only; one fixed and one optimized policy per fold."""
+def select_policies(bundle, settings=None, *, plateau_tolerance=0.0):
+    """Choose jointly from the candidate grid using validation only."""
     settings = DEFAULT_SEARCH if settings is None else settings
     if set(settings) != set(DEFAULT_SEARCH) or any(not values for values in settings.values()):
         raise ValueError('Provide nonempty threshold, consecutive and cooldown grids')
@@ -297,35 +460,49 @@ def select_policies(bundle, settings=None):
         settings['thresholds'], settings['consecutive'], settings['cooldown_seconds'])]
     policies, tables = [], []
     for seed in bundle.seeds:
-        for fold, stream in bundle.validation[seed].groupby('fold'):
+        validation = validate_stream(bundle.validation[seed], bundle, 'val')
+        for fold, stream in validation.groupby('fold'):
             prepared = prepare_trials(stream, bundle)
-            chosen, table, _ = search(prepared, candidates)
+            chosen, table, _ = search(prepared, candidates, plateau_tolerance=plateau_tolerance)
             tables.append(table.assign(seed=seed, fold=int(fold)))
-            policies.append(dict(seed=seed, fold=int(fold), method='fixed', **asdict(AlarmConfig())))
             policies.append(dict(seed=seed, fold=int(fold), method='optimized', **asdict(chosen)))
     return pd.DataFrame(policies), pd.concat(tables, ignore_index=True)
 
 
 def score_locked(stream, bundle, policies):
     """Score the frozen policies, pooling disjoint test folds before summarizing."""
-    stream = validate_stream(stream, bundle, 'test')
-    expected = {(seed, int(fold), method) for seed in bundle.seeds
-                for fold in bundle.split.fold.unique() for method in ('fixed', 'optimized')}
-    keys = list(policies[['seed', 'fold', 'method']].itertuples(index=False, name=None))
-    if len(keys) != len(set(keys)) or set(keys) != expected:
-        raise ValueError('Locked policies must cover each seed/fold/method exactly once')
     if len(bundle.seeds) != 1:
         raise ValueError('Score one seed at a time')
+    stream = validate_stream(stream, bundle, 'test')
+    expected = {(bundle.seeds[0], int(fold)) for fold in bundle.split.fold.unique()}
+    keys = list(policies[['seed', 'fold']].itertuples(index=False, name=None))
+    if len(keys) != len(expected) or set(keys) != expected or not policies.method.eq('optimized').all():
+        raise ValueError('Provide one validation-selected policy per test fold')
     rows = []
+    by_fold = policies.set_index('fold').to_dict('index')
     for fold, group in stream.groupby('fold'):
         prepared = prepare_trials(group, bundle)
-        for row in policies[policies.fold == fold].to_dict('records'):
-            values = {key: row[key] for key in AlarmConfig.__dataclass_fields__}
-            if pd.isna(values['threshold_off']):
-                values['threshold_off'] = None
-            policy = AlarmConfig(**values)
-            rows.append(evaluate_trials(prepared, policy).assign(fold=fold, method=row['method']))
+        row = by_fold[fold]
+        values = {key: row[key] for key in AlarmConfig.__dataclass_fields__}
+        if pd.isna(values['threshold_off']):
+            values['threshold_off'] = None
+        policy = AlarmConfig(**values)
+        rows.append(evaluate_trials(prepared, policy).assign(fold=fold, method=row['method']))
     trials = pd.concat(rows, ignore_index=True)
-    summary = pd.DataFrame([dict(method=method, **event_summary(group))
-                            for method, group in trials.groupby('method', sort=False)])
+    summary = pd.DataFrame([dict(method='optimized', **event_summary(trials))])
     return summary, trials
+
+
+def evaluate_saved_runs(root, runs, experiment, seeds):
+    """Select on saved validation probabilities and summarize the test cohort."""
+    scores = []
+    for run in runs:
+        bundle = load_bundle(root, run, experiment, seeds)
+        policies, _ = select_f1_policies(bundle)
+        for seed in bundle.seeds:
+            prefix = results_prefix(experiment, seed)
+            test = pd.read_csv(bundle.logs / f'{prefix}_stream_probs.csv')
+            locked = policies.loc[policies.seed.eq(seed) if seed is not None else policies.seed.isna()]
+            _, trials = score_locked(test, replace(bundle, seeds=(seed,)), locked)
+            scores.append(dict(run=run, seed=seed, **summarize_trial_decisions(trials)))
+    return pd.DataFrame(scores)

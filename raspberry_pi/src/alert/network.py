@@ -16,7 +16,7 @@ import logging
 import re
 
 from .. import config
-from .mqtt import MqttUplink
+from .mqtt.client import MqttUplink
 
 LOG = logging.getLogger('pi-fall.network')
 
@@ -49,12 +49,12 @@ class NetworkBackend:
             from .wifi_monitor import WifiMonitor
             self.wifi = WifiMonitor()
         if self.sim_mode == 'internet':
-            from .sim_internet import SimInternetWorker
+            from .sim.internet import SimInternetWorker
             self.internet = SimInternetWorker(broker, port)
             self.uplink.set_network(None)  # Chờ kiểm chứng route rồi mới nối MQTT.
         elif self.sim_mode == 'call_sms':
-            from .sim_alert import create_sim_alert_worker
-            from .sms_network import CallSmsNetworkMonitor
+            from .sim.sms_alert import create_sim_alert_worker
+            from .sim.sms_network import CallSmsNetworkMonitor
             self.sms_network = CallSmsNetworkMonitor()
             self.sim_worker = create_sim_alert_worker()
         self.force_wifi_lost = False

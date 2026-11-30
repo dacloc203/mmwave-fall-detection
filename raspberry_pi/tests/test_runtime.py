@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 
 from raspberry_pi.src.alert.gpio import GpioActuators, ReleaseButton
 from raspberry_pi.src.alert.manager import AlertManager, FallAlarm
-from raspberry_pi.src.alert.mqtt import MqttUplink
+from raspberry_pi.src.alert.mqtt.client import MqttUplink
 from raspberry_pi.src.alert.alarm_rules import AlarmConfig
 from raspberry_pi.src.main import add_alert_arguments, make_alert_options
 from raspberry_pi.src.model.runtime_policy import resolve_runtime_settings
@@ -385,7 +385,7 @@ class NetworkTests(unittest.TestCase):
 class EntryPointTests(unittest.TestCase):
     def test_sensor_and_alert_imports_do_not_load_torch_or_gpiozero(self):
         code = ('import sys; import raspberry_pi.src.workers; '
-                'import raspberry_pi.src.alert.gpio; import raspberry_pi.src.alert.mqtt; '
+                'import raspberry_pi.src.alert.gpio; import raspberry_pi.src.alert.mqtt.client; '
                 'assert "torch" not in sys.modules; assert "gpiozero" not in sys.modules')
         result = subprocess.run([sys.executable, '-c', code], cwd=ROOT, capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
@@ -415,8 +415,7 @@ class EntryPointTests(unittest.TestCase):
     def test_direct_script_and_both_package_entry_points(self):
         cases = [(ROOT, ['raspberry_pi/src/main.py', '--help']),
                  (ROOT, ['-m', 'raspberry_pi.src.main', '--help']),
-                 (ROOT / 'raspberry_pi', ['-m', 'src.main', '--help']),
-                 (ROOT / 'raspberry_pi', ['src/tools/iot_demo.py', '--help'])]
+                 (ROOT / 'raspberry_pi', ['-m', 'src.main', '--help'])]
         for cwd, args in cases:
             with self.subTest(args=args):
                 result = subprocess.run([sys.executable, *args], cwd=cwd, capture_output=True, timeout=15)

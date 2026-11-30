@@ -7,8 +7,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from raspberry_pi.src.alert.alert_delivery import FallDelivery
-from raspberry_pi.src.alert.mqtt import MqttUplink
+from raspberry_pi.src.alert.mqtt.alert_delivery import FallDelivery
+from raspberry_pi.src.alert.mqtt.client import MqttUplink
 
 
 class Clock:
