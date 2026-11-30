@@ -1,0 +1,31 @@
+{
+  "radar": "/dev/ttyUSB0",
+  "model": "models/mobilenet_v2_radar.pt",
+  "device_id": "pi-01",
+  "window_frames": 64,
+  "stride_frames": 5,
+  "name": "2026-11-29_14-32-51",
+  "started": "2026-11-29T14:33:02",
+  "ended": "2026-11-29T14:35:42",
+  "frames": 1609,
+  "frame_shape": [
+    64,
+    3
+  ],
+  "duration_sec": 160.9,
+  "frames_missed": 0,
+  "windows": 309,
+  "fall_threshold": 0.55,
+  "alarms": [
+    {
+      "end_sec": 54.9,
+      "prob": 0.8949524164199829,
+      "time": "2026-11-29 14:33:56.974"
+    },
+    {
+      "end_sec": 144.4,
+      "prob": 0.8492838740348816,
+      "time": "2026-11-29 14:35:26.478"
+    }
+  ]
+}
