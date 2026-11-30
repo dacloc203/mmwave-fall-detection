@@ -101,7 +101,7 @@ def radar_probe(port, seconds):
 
 def modem_probe(port, baud, phone='', sms=False, call=False):
     import serial
-    from ..alert.sim import ATModem
+    from ..alert.sim.modem import ATModem
     with serial.Serial(port, baud, timeout=.2, write_timeout=2, exclusive=True) as uart:
         modem = ATModem(uart, threading.Event())
         modem.command('AT', timeout=2)

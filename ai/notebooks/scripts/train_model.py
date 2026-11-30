@@ -41,7 +41,7 @@ from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_sc
 from torch.utils.data import DataLoader
 from torchvision.models import MobileNet_V2_Weights, mobilenet_v2
 
-from postprocessing import AlarmConfig, evaluate_trials, event_summary, prepare_trial_streams, results_prefix
+from postprocessing import evaluate_trials, event_summary, prepare_trial_streams, results_prefix, search_trial_f1
 from radar_augmentation import RADAR_SPECAUG
 from spectrogram_dataset import DEFAULT_PROCESSED_DIR, SpectrogramDataset, dataset_timing, selected_predictions
 from spectrogram_dataset import load_metadata as read_metadata
@@ -245,23 +245,36 @@ def available_seeds(name: str, out_name: str) -> list:
     return ([None] if (LOGS_DIR / out_name / f"{name}_fold_metrics.csv").exists() else []) + seeds
 
 
-def summarize_run(fold_metrics, stream_probs, trials, frame_rate, window_sec) -> dict:
-    """Tóm tắt test theo window và theo luật báo động mặc định dùng trong notebook."""
-    prepared = prepare_trial_streams(stream_probs, trials, frame_rate, window_sec)
-    events = event_summary(evaluate_trials(prepared, AlarmConfig()))
+def summarize_run(fold_metrics, stream_probs, val_stream_probs, trials, frame_rate, window_sec) -> dict:
+    """Tóm tắt test theo window và theo policy chọn trên validation của từng fold."""
+    folds = set(fold_metrics.fold)
+    if set(val_stream_probs.fold) != folds or set(stream_probs.fold) != folds:
+        raise ValueError("Số fold validation và test phải khớp với log huấn luyện")
+    policies, selection = {}, []
+    for fold, stream in val_stream_probs.groupby("fold"):
+        prepared = prepare_trial_streams(stream, trials, frame_rate, window_sec)
+        policy, _ = search_trial_f1(prepared)
+        policies[fold] = policy
+        selection.append(dict(fold=int(fold), threshold=policy.threshold_on, consecutive=policy.consecutive))
+    decisions = []
+    for fold, stream in stream_probs.groupby("fold"):
+        prepared = prepare_trial_streams(stream, trials, frame_rate, window_sec)
+        decisions.append(evaluate_trials(prepared, policies[fold]))
+    events = event_summary(pd.concat(decisions, ignore_index=True))
     summary = {key: f"{fold_metrics[key].mean():.3f} ± {fold_metrics[key].std():.3f}"
                for key in ("accuracy", "precision", "recall", "f1")}
     summary.update(fall_detected=events["detected"], n_fall_trials=events["n_fall"],
                    fall_detection_rate=events["event_recall"], median_latency_sec=events["median_latency_sec"],
                    nonfall_trials_with_alarm=events["nonfall_alarm_trials"], n_nonfall_trials=events["n_nonfall"],
-                   falls_with_early_alarm=events["early_alarm_trials"])
+                   falls_with_early_alarm=events["early_alarm_trials"],
+                   alarm_policy=dict(selection_role="validation", objective="trial_f1", folds=selection))
     return summary
 
 
 # ---------------------------------------------------------------
 # Model cuối (train/validation nội bộ) cho Raspberry Pi
 # ---------------------------------------------------------------
-def train_final(name: str, threshold: float = 0.3, consecutive: int = 3) -> Path:
+def train_final(name: str) -> Path:
     torch.manual_seed(CONFIG["seed"])
     np.random.seed(CONFIG["seed"])
     _, selected, trials = load_metadata()
@@ -272,7 +285,7 @@ def train_final(name: str, threshold: float = 0.3, consecutive: int = 3) -> Path
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
     path = CHECKPOINT_DIR / f"mobilenet_v2_{name.replace('_specaug', '')}.pt"
     torch.save({"model_state_dict": model.state_dict(), "config": CONFIG, "experiment": name,
-                "best_epoch": best_epoch, "threshold": threshold, "consecutive": consecutive,
+                "best_epoch": best_epoch,
                 "augmentation_policy": dict(RADAR_SPECAUG) if EXPERIMENTS[name] == "radar_specaug" else None,
                 "trials": {"train": fit_trials, "val": val_trials},
                 "source_dataset": {"processed": str(PROCESSED_DIR), "metadata_sha256": {
@@ -357,7 +370,7 @@ def main():
             print(f"\n=== {prefix} (augmentation: {EXPERIMENTS[name]}) ===", flush=True)
             results = cross_validate(name, EXPERIMENTS[name], split, seed, args.out_name)
             summary[name] = summarize_run(results["fold_metrics"], results["stream_probs"],
-                                          trials, frame_rate, window_sec)
+                                          results["val_stream_probs"], trials, frame_rate, window_sec)
             for key, frame in results.items():
                 frame.to_csv(out_dir / f"{prefix}_{key}.csv", index=False)
             print(json.dumps(summary[name], indent=2, ensure_ascii=False, default=float), flush=True)

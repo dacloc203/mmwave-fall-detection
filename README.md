@@ -30,22 +30,28 @@ Quy trình dữ liệu: `data_acquisition.py` → `image_preprocessing.py` →
 ví dụ `python ai/src/image_preprocessing.py` hoặc `python ai/notebooks/scripts/train_model.py --help`.
 Tiền xử lý/chọn window sẽ cập nhật dataset; chỉ chạy khi chủ động thêm hoặc duyệt dữ liệu.
 
-- [model_eval.ipynb](ai/notebooks/model_eval.ipynb) đọc các cặp logs/checkpoints
-  còn đầy đủ, so sánh CV/LOSO và baseline/RadarSpecAugment, đồng thời vẽ loss và
-  F1 theo epoch. Mặc định xem `loso_p5_full`, seed 0.
-- `postprocessing_eval.ipynb`: giữ nguyên CNN, replay ở stride 0.5 s và tìm
-  63 tổ hợp threshold/consecutive/cooldown mỗi fold trên validation. Khóa policy
-  trước khi chấm test. Kết quả fold không phải policy để xuất trực tiếp lên Pi.
+- [model_eval.ipynb](ai/notebooks/model_eval.ipynb) tổng hợp cả ba seed của
+  `loso_p7_full` và `cv_p7_full` từ xác suất đã lưu. Phần replay chi tiết vẽ
+  train/validation loss, tính ROC-AUC và PR-AUC, rồi báo cáo ma trận nhầm lẫn theo window.
+- [postprocessing_eval.ipynb](ai/notebooks/postprocessing_eval.ipynb) trình bày
+  từng bước chọn `threshold` và `consecutive`. Mỗi fold suy ra các cặp ứng viên
+  từ xác suất và độ dài chuỗi validation, chọn theo F1 rồi khóa cặp trước khi chấm test.
+  Chỉ số cảnh báo tính theo trial với thời lượng thu đầy đủ.
+  Hai notebook dùng chung kết quả replay tại
+  `ai/outputs/postprocessing/loso_p7_full_radar_specaug_s1_f1/`.
 - Chạy notebook từ repository root hoặc `ai/notebooks/`. Hai script
   `postprocessing.py` và `deployment_eval.py` trong `ai/notebooks/scripts/`
   dùng chung code policy/DSP của Pi.
 
-Các chỉ số báo động trong `summary*.json` dùng cùng `EventAlarm` với notebook và Pi.
+Các chỉ số báo động trong `summary*.json` mới dùng policy tối ưu F1 trên validation
+của từng fold. Mục `alarm_policy` ghi các cặp đã chọn. Notebook tính lại từ xác suất
+validation và test, kể cả với các summary được tạo trước thay đổi này.
 Dùng `--out-name` mới nếu đổi split của một bộ kết quả, kể cả khi dùng `--overwrite`.
 
-Cấu hình `radar_specaug` dùng hai phép Doppler từ RadarSpecAugment là
-`frequency disturbance` và `frequency shift`, như các lần huấn luyện lịch sử.
-Checkpoint mới lưu tham số của hai phép trong `augmentation_policy`.
+Cấu hình `radar_specaug` áp dụng `time shift` tối đa 0,5 s, `frequency disturbance`
+và `frequency shift` trong lúc train. Khoảng dịch thời gian của mẫu `fall` dựa trên
+mốc PBC để giữ trọn đoạn ngã trong window. Checkpoint lưu các tham số trong
+`augmentation_policy`.
 
 Window dài 6.4 s. Fall thu 12 s và dùng stride 1 s. Sau khi chọn hoạt động
 non-fall, chọn thời lượng thu 12, 30 hoặc 60 s. Bước tiền xử lý mặc định dùng
@@ -82,6 +88,8 @@ python -m src.main --radar --port /dev/ttyUSB0 --multiprocess --gpio --leds --mq
 ```
 
 Model mặc định là `models/mobilenet_v2_radar_final.pt` cùng `.policy.json`.
+Với checkpoint mới từ `--final`, cần policy chọn trên validation ở đúng nhịp Pi
+hoặc truyền cặp đã chọn qua `--threshold` và `--consecutive` khi replay.
 GPIO, MQTT và SMS/gọi SIM chỉ bật bằng các cờ tương ứng. Không có cờ phần cứng/mạng
 thì replay chỉ dùng console. Runtime đã có heartbeat, cảnh báo QoS 1 và dự phòng
 A7680C khi MQTT chưa xác nhận. Cấu trúc IoT, cách chạy và các bước **nghiệm thu

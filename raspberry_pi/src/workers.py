@@ -177,7 +177,7 @@ def make_alert_manager(options=None, *, watchdog_sec=10., allow_simulated_falls=
     device_id, heartbeat_sec, ack_timeout. Không bật gì -> console (phát lại bản ghi)."""
     from .alert.gpio import ConsoleActuators, GpioActuators
     from .alert.manager import AlertManager
-    from .alert.mqtt import ConsoleUplink
+    from .alert.mqtt.client import ConsoleUplink
     from .alert.network import NetworkBackend
     options = options or {}
     actuators = (GpioActuators(leds=options.get('leds', False), active_low=options.get('active_low', False),

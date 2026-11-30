@@ -4,10 +4,10 @@
     "precision": "0.893 ± 0.072",
     "recall": "0.471 ± 0.233",
     "f1": "0.584 ± 0.203",
-    "fall_detected": 109,
+    "fall_detected": 110,
     "n_fall_trials": 252,
-    "fall_detection_rate": 0.43253968253968256,
-    "median_latency_sec": 3.0,
+    "fall_detection_rate": 0.4365079365079365,
+    "median_latency_sec": 2.95,
     "nonfall_trials_with_alarm": 10,
     "n_nonfall_trials": 263,
     "falls_with_early_alarm": 0

@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from raspberry_pi.src.alert.sim import ATModem, ModemError, SimAlertWorker
+from raspberry_pi.src.alert.sim.modem import ATModem, ModemError
+from raspberry_pi.src.alert.sim.sms_alert import SimAlertWorker
 
 
 class Uart:
@@ -80,7 +81,7 @@ class ModemTests(unittest.TestCase):
         self.assertEqual(self.port.writes[-2:], [b'AT+CHUP\r', b'AT+CLCC\r'])
 
     def test_voice_call_is_bounded_and_hangs_up(self):
-        with patch('raspberry_pi.src.alert.sim.SIM_CALL_SECONDS', .01):
+        with patch('raspberry_pi.src.alert.sim.modem.SIM_CALL_SECONDS', .01):
             self.modem.call('+84123456789')
         self.assertEqual(self.port.writes[-2:], [b'AT+CHUP\r', b'AT+CLCC\r'])
 
@@ -90,22 +91,21 @@ class ModemTests(unittest.TestCase):
 
     def test_active_call_after_chup_is_reported_as_failure(self):
         self.port.overrides[b'AT+CLCC\r'] = b'\r\n+CLCC: 1,0,0,0,0\r\nOK\r\n'
-        with patch('raspberry_pi.src.alert.sim.SIM_CALL_SECONDS', .001):
+        with patch('raspberry_pi.src.alert.sim.modem.SIM_CALL_SECONDS', .001):
             with self.assertRaisesRegex(ModemError, 'Cannot confirm call hangup'):
                 self.modem.call('+84123456789')
 
     def test_response_timeout_is_explicit(self):
         with self.assertRaisesRegex(ModemError, 'Timeout'): self.modem.response(.005)
 
-    def test_worker_queue_coalesces_and_reports_json_safe_status(self):
+    def test_worker_queue_coalesces_alerts(self):
         worker = SimAlertWorker('+84123456789')
-        self.assertTrue(worker.submit(event_id='a', reason='mqtt_puback_timeout', occurred_at='test-time'))
-        self.assertFalse(worker.submit(event_id='b'))
-        state = worker.snapshot()
-        self.assertTrue(state['pending'])
-        self.assertEqual(state['event_id'], 'a')
-        self.assertEqual(state['reason'], 'mqtt_puback_timeout')
-        self.assertEqual(worker.jobs.get_nowait(), (worker.last_accepted, 'test-time', 'a', 'mqtt_puback_timeout'))
+        self.assertTrue(worker.submit())
+        self.assertFalse(worker.submit())
+        self.assertTrue(worker.busy())
+        accepted_at, event_time = worker.jobs.get_nowait()
+        self.assertEqual(accepted_at, worker.last_accepted)
+        self.assertTrue(event_time)
 
 
 if __name__ == '__main__': unittest.main()

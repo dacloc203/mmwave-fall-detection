@@ -37,7 +37,7 @@ FALL_TYPES = [
     ("sitting", "forward"), ("sitting", "side"),
 ]
 NONFALL_ACTIVITIES = [
-    "walking", "sitting_down", "standing_up", "picking_up", "lying_down", "mixed_adl",
+    "walking", "sitting_down", "standing_up", "picking_up", "lying_down",
 ]
 
 METADATA_FIELDS = [
@@ -255,8 +255,6 @@ def run_nonfall_trial(client, out_dir: str, person_id: str, csv_path: str):
     print(f"  Nhấn Enter -> đếm ngược {COUNTDOWN_SEC}s để vào vị trí -> 2 tiếng bíp ngắn = bắt đầu ghi.")
     print(f"  Thực hiện hoạt động và các chuyển tiếp tự nhiên trong {duration_sec}s; "
           "không có bíp giữa trial. Bíp dài = kết thúc.")
-    if activity == "mixed_adl":
-        print("  Kết hợp các hoạt động không ngã (đi, ngồi, đứng, nhặt đồ, nằm xuống); ghi chuỗi vào ghi chú.")
     input("  Nhấn Enter khi sẵn sàng...")
     countdown_and_start_beeps()
 
