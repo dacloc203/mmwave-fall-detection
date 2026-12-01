@@ -274,7 +274,7 @@ def summarize_run(fold_metrics, stream_probs, val_stream_probs, trials, frame_ra
 # ---------------------------------------------------------------
 # Model cuối (train/validation nội bộ) cho Raspberry Pi
 # ---------------------------------------------------------------
-def train_final(name: str) -> Path:
+def train_final(name: str, final_name: str = None) -> Path:
     torch.manual_seed(CONFIG["seed"])
     np.random.seed(CONFIG["seed"])
     _, selected, trials = load_metadata()
@@ -283,7 +283,10 @@ def train_final(name: str) -> Path:
                                           selected[selected["trial_id"].isin(val_trials)],
                                           EXPERIMENTS[name], log_prefix=f"  [final {name}] ")
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
-    path = CHECKPOINT_DIR / f"mobilenet_v2_{name.replace('_specaug', '')}.pt"
+    filename = final_name or f"mobilenet_v2_{name.replace('_specaug', '')}.pt"
+    if not filename.endswith(".pt"):
+        filename += ".pt"
+    path = CHECKPOINT_DIR / filename
     torch.save({"model_state_dict": model.state_dict(), "config": CONFIG, "experiment": name,
                 "best_epoch": best_epoch,
                 "augmentation_policy": dict(RADAR_SPECAUG) if EXPERIMENTS[name] == "radar_specaug" else None,
@@ -323,11 +326,17 @@ def main():
                         help="Chỉ ghi split.csv (bảng chia train/val/test) rồi thoát, không huấn luyện")
     parser.add_argument("--final", choices=list(EXPERIMENTS), default=None,
                         help="Huấn luyện model cuối trên toàn bộ dữ liệu cho cấu hình này (bỏ qua cross-validation)")
+    parser.add_argument("--final-name", default=None,
+                        help="Tên file checkpoint đầu ra khi dùng --final (lưu trong ai/outputs/checkpoints/, mặc định mobilenet_v2_<cấu hình>.pt)")
     parser.add_argument("--processed", type=Path, default=None,
                         help="Thư mục dataset (mặc định ai/data/processed)")
     args = parser.parse_args()
     if args.final and args.split_file:
         parser.error("--split-file chỉ dùng cho CV/LOSO, không dùng cùng --final")
+    if args.final_name and not args.final:
+        parser.error("--final-name chỉ dùng cùng --final")
+    if args.final_name and (Path(args.final_name).name != args.final_name or args.final_name in (".", "..")):
+        parser.error("--final-name chỉ nhận tên file, không chứa dấu gạch chéo")
     if args.device == "cuda" and not torch.cuda.is_available():
         parser.error("Đã yêu cầu --device cuda nhưng PyTorch không nhận CUDA. Kiểm tra driver NVIDIA và cài bản PyTorch CUDA.")
     if args.device != "auto":
@@ -343,7 +352,7 @@ def main():
         print(f"GPU: {torch.cuda.get_device_name(0)} | PyTorch: {torch.__version__} | CUDA: {torch.version.cuda}", flush=True)
 
     if args.final:
-        print(f"Đã lưu model cuối: {train_final(args.final)}")
+        print(f"Đã lưu model cuối: {train_final(args.final, args.final_name)}")
         return
 
     out_dir = LOGS_DIR / args.out_name
