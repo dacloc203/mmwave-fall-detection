@@ -65,6 +65,14 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 
 ## Nhật ký các cuộc trò chuyện
 
+### 2026-12-01 — Cắt cửa sổ theo stride riêng từng nhóm trong `export_windows.py`
+
+**Yêu cầu:** Xuất cửa sổ bổ sung từ bản ghi thực tế với stride riêng: `hard_negative` (âm khó báo nhầm) `0.5 s`, `fall` `1.0 s`, `nonfall` thường `3.2 s`.
+**Thay đổi:**
+- `src/tools/export_windows.py`: tách `classify_window()`, `select_windows()`, thêm cờ `--hard-stride` (0.5 s), `--fall-stride` (1.0 s), `--nonfall-stride` (3.2 s), tránh trùng/sát `hard_negative` khi lấy mẫu `nonfall`, bổ sung cột `event_time_sec`, `event_start_sec`, `event_end_sec` vào `windows.csv`, dọn `npy/` trước khi xuất lại.
+- `tests/test_export_windows.py`: thêm `test_select_windows_uses_per_kind_strides`.
+**Kiểm tra:** `test_export_windows.py` + `test_runtime.py` (33/33 test đạt); chạy `export_windows.py` xuất lại `recordings/_training_windows/`: **train 200** (135 không ngã + 44 âm khó + 21 ngã), **test 113** (83 không ngã + 14 âm khó + 16 ngã). Chưa gộp vào `ai/data/` để train lại `--final`.
+
 ### 2026-12-01 — Gộp `legacy.py` vào `modem.py` và dọn file thừa (`iot_demo.py`, `configs/`)
 
 **Yêu cầu:** Bỏ bớt các file thừa (`legacy.py`, `iot_demo.py`, `configs/radar_config.yaml` rỗng) mà không làm hỏng chức năng trên Pi và công cụ kiểm tra.
