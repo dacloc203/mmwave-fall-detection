@@ -1,46 +1,49 @@
 import React, { useState } from 'react';
-import { View, ScrollView, StyleSheet, Text, StatusBar, Image, Modal, TouchableOpacity, TouchableWithoutFeedback } from 'react-native';
+import { View, ScrollView, StyleSheet, Text, Image, Modal, TouchableOpacity, TouchableWithoutFeedback } from 'react-native';
 import { BlurView } from '@react-native-community/blur'; 
 import Icon from 'react-native-vector-icons/Ionicons'; 
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useSelector, useDispatch } from 'react-redux';
+import { useSelector } from 'react-redux';
 import { RootState } from '../store/store';
-import { setFallAlert, addLog } from '../store/systemSlice';
-import { publishMessage } from '../services/mqttService';
+import { publishMessage, requestNetworkChange } from '../services/mqttService';
+import type { NetworkType } from '../services/network';
 
 import StatusPanel from '../components/StatusPanel';
 import GlassCard from '../components/GlassCard';
-import AlertModal from '../components/AlertModal';
-import { colors } from '../theme/colors';
+import { AppColors } from '../theme/colors';
+import { useAppTheme, useThemeStyles } from '../theme/useAppTheme';
 
 export default function DashboardScreen() {
-  const dispatch = useDispatch();
+  const { colors, dark } = useAppTheme();
+  const styles = useThemeStyles(createStyles);
   
   // Lấy trạng thái thực tế từ Redux Store (cập nhật tự động qua MQTT)
-  const { isSystemOn, radarConnected, hasFallen, brokerConnected, deviceOnline, simConfigured, simRunning, simStage } = useSelector((state: RootState) => state.system);
+  const { isSystemOn, radarConnected, hasFallen, brokerConnected, deviceOnline, networkType, requestedNetwork } = useSelector((state: RootState) => state.system);
 
   // Giữ lại state cục bộ cho UI (Modal và tuỳ chọn mạng)
   const [isNetworkModalVisible, setNetworkModalVisible] = useState<boolean>(false);
+  const [networkError, setNetworkError] = useState<string | null>(null);
 
   // Gửi lệnh bật/tắt nguồn xuống Raspberry Pi
   const handleTogglePower = () => {
+    if (!brokerConnected || isSystemOn === null) return;
     const newState = !isSystemOn;
     publishMessage('app/control/power', newState ? '1' : '0');
   };
 
-  // Tắt cảnh báo té ngã trên App và gửi lệnh tắt còi báo động xuống Pi (nếu có)
-  const handleDismissAlert = () => {
-    dispatch(setFallAlert(false));
-    if (!publishMessage('app/control/alert', 'dismiss')) {
-      dispatch(addLog({ id: Date.now().toString(), time: new Date().toLocaleTimeString('vi-VN'),
-        message: 'Đã tắt cảnh báo trên app; chưa gửi được lệnh tắt còi tới Pi.', type: 'warning' }));
+  // Gửi lệnh yêu cầu phần cứng đổi mạng
+  const handleNetworkChange = (type: NetworkType) => {
+    if (!requestNetworkChange(type)) {
+      setNetworkError('Chưa gửi được yêu cầu. Hãy kiểm tra kết nối thiết bị.');
+      return;
     }
+    setNetworkError(null);
+    setNetworkModalVisible(false);
   };
+
 
   return (
     <View style={styles.background}>
-      {/* @ts-ignore */}
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent={true} />
       
       <View style={styles.logoContainer}>
         <Image 
@@ -73,7 +76,7 @@ export default function DashboardScreen() {
                 styles.brokerStatusText, 
                 brokerConnected ? styles.textConnected : styles.textDisconnected
               ]}>
-                {brokerConnected ? (deviceOnline ? 'Máy chủ và Pi đã kết nối' : 'Đã nối máy chủ · Pi chưa phản hồi') : 'Đang kết nối Broker...'}
+                {brokerConnected ? 'Đã kết nối máy chủ AWS' : 'Đang kết nối Broker...'}
               </Text>
             </View>
           </View>
@@ -81,12 +84,12 @@ export default function DashboardScreen() {
           {/* Panel Nguồn: Hiển thị trạng thái thực và cho phép bấm để bật/tắt */}
           <StatusPanel 
             title="Nguồn Hệ thống" 
-            subtitle="Raspberry Pi 4"
-            statusText={isSystemOn ? "ĐANG HOẠT ĐỘNG" : "ĐÃ TẮT"} 
-            statusColor={isSystemOn ? colors.success : colors.danger}
+            subtitle={deviceOnline === false ? 'Chưa xác nhận được nguồn cấp' : 'Raspberry Pi 4'}
+            statusText={deviceOnline === false ? "THIẾT BỊ NGOẠI TUYẾN" : isSystemOn === null ? (brokerConnected ? "ĐANG ĐỒNG BỘ" : "CHƯA XÁC NHẬN") : isSystemOn ? "ĐANG HOẠT ĐỘNG" : "ĐÃ TẮT"}
+            statusColor={isSystemOn === null ? colors.warning : isSystemOn ? colors.success : colors.danger}
             iconName="power-outline"
             iconLabel="Nguồn"
-            onPress={handleTogglePower} 
+            onPress={brokerConnected && isSystemOn !== null ? handleTogglePower : undefined}
           />
 
           {/* Panel Radar: Chuỗi logic hiển thị trạng thái an toàn/mất kết nối/chưa bật nguồn */}
@@ -94,12 +97,16 @@ export default function DashboardScreen() {
             title="Giám sát Té ngã" 
             subtitle="XM125"
             statusText={
-              !isSystemOn ? "CHỜ BẬT NGUỒN" : 
+              deviceOnline === false ? "THIẾT BỊ NGOẠI TUYẾN" :
+              isSystemOn === null ? "CHƯA XÁC NHẬN NGUỒN" :
+              !isSystemOn ? "CHỜ BẬT NGUỒN" :
+              radarConnected === null ? "ĐANG ĐỒNG BỘ RADAR" :
               !radarConnected ? "MẤT TÍN HIỆU" : 
               hasFallen ? "PHÁT HIỆN NGÃ!" : "BÌNH THƯỜNG"
             } 
             statusColor={
-              !isSystemOn ? '#7F8C8D' : 
+              isSystemOn === null || radarConnected === null ? colors.warning :
+              !isSystemOn ? colors.muted :
               !radarConnected ? colors.warning : 
               hasFallen ? colors.danger : colors.success
             }
@@ -108,19 +115,19 @@ export default function DashboardScreen() {
           />
 
           <StatusPanel 
-            title="Kênh cảnh báo"
-            subtitle="MQTT và A7680C SMS/gọi dự phòng"
-            statusText={!deviceOnline ? 'CHƯA CÓ TRẠNG THÁI PI' : simConfigured && simRunning ? 'ĐÃ CẤU HÌNH DỰ PHÒNG' : 'MQTT'}
-            statusColor={deviceOnline ? colors.success : colors.warning}
-            iconName="cellular-outline"
-            iconLabel="Cảnh báo"
+            title="Kết nối Mạng" 
+            subtitle={requestedNetwork ? 'Đang chờ thiết bị xác nhận' : networkType === 'sim' ? 'A7680C' : 'Wi-Fi / SIM'}
+            statusText={requestedNetwork ? 'ĐANG YÊU CẦU' : networkType === null ? 'CHƯA XÁC NHẬN' : networkType === 'wifi' ? 'WIFI' : 'SIM 4G'}
+            statusColor={networkType === 'wifi' && !requestedNetwork ? colors.success : colors.warning}
+            iconName={networkType === 'sim' ? 'cellular-outline' : 'wifi-outline'}
+            iconLabel={networkType === 'sim' ? '4G' : 'WiFi'}
             onPress={() => setNetworkModalVisible(true)}
           />
           
-          {deviceOnline && simConfigured && ['queued', 'preparing', 'sms_submitted', 'sms_unknown', 'calling', 'error'].includes(simStage) && (
+          {networkType === 'sim' && (
             <GlassCard style={styles.alertCard}>
               <Text style={styles.alertText}>
-                {simStage === 'error' ? '⚠️ Kênh SMS/gọi đang có lỗi. Kiểm tra Pi và module A7680C.' : 'Pi đã kích hoạt kênh SMS/gọi dự phòng. Trạng thái này chưa xác nhận điện thoại đã nhận cảnh báo.'}
+                Hệ thống đang sử dụng module SIM A7680C để truyền dữ liệu.
               </Text>
             </GlassCard>
           )}
@@ -137,29 +144,30 @@ export default function DashboardScreen() {
         <TouchableWithoutFeedback onPress={() => setNetworkModalVisible(false)}>
           <View style={styles.modalOverlay}>
             
-            <BlurView style={StyleSheet.absoluteFill} blurType="dark" blurAmount={5} reducedTransparencyFallbackColor="rgba(0,0,0,0.6)" />
+            <BlurView style={StyleSheet.absoluteFill} blurType={dark ? 'dark' : 'light'} blurAmount={5} reducedTransparencyFallbackColor={colors.overlay} />
             
             <TouchableWithoutFeedback>
               <View style={styles.modalContent}>
-                <Text style={styles.modalTitle}>Các kênh cảnh báo</Text>
+                <Text style={styles.modalTitle}>Chọn mạng kết nối</Text>
+                {networkError && <Text style={{ color: colors.danger }}>{networkError}</Text>}
                 
                 <TouchableOpacity 
-                  style={styles.networkOption}
-                  onPress={() => setNetworkModalVisible(false)}
+                  style={[styles.networkOption, networkType === 'wifi' && styles.networkOptionActive]}
+                  onPress={() => handleNetworkChange('wifi')}
                 >
-                  <Icon name="wifi" size={24} color={colors.success} />
-                  <Text style={styles.networkOptionText}>
-                    MQTT qua kết nối mạng của Pi
+                  <Icon name="wifi" size={24} color={networkType === 'wifi' ? colors.success : colors.muted} />
+                  <Text style={[styles.networkOptionText, networkType === 'wifi' && {color: colors.success, fontWeight: 'bold'}]}>
+                    Mạng WiFi (Mặc định)
                   </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity 
-                  style={styles.networkOption}
-                  onPress={() => setNetworkModalVisible(false)}
+                  style={[styles.networkOption, networkType === 'sim' && styles.networkOptionActive]}
+                  onPress={() => handleNetworkChange('sim')}
                 >
-                  <Icon name="cellular" size={24} color={colors.warning} />
-                  <Text style={styles.networkOptionText}>
-                    A7680C tự gửi SMS/gọi khi MQTT chưa xác nhận. Không chuyển Internet sang SIM.
+                  <Icon name="cellular" size={24} color={networkType === 'sim' ? colors.warning : colors.muted} />
+                  <Text style={[styles.networkOptionText, networkType === 'sim' && {color: colors.warning, fontWeight: 'bold'}]}>
+                    Mạng 4G (SIM A7680C)
                   </Text>
                 </TouchableOpacity>
 
@@ -170,15 +178,14 @@ export default function DashboardScreen() {
       </Modal>
 
       {/* Modal cảnh báo nhận state từ Redux và có hàm tắt alert */}
-      <AlertModal visible={hasFallen} onAcknowledge={handleDismissAlert} />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) => StyleSheet.create({
   background: {
     flex: 1,
-    backgroundColor: '#F0F2F5',
+    backgroundColor: colors.background,
   },
   logoContainer: {
     position: 'absolute',
@@ -218,13 +225,13 @@ const styles = StyleSheet.create({
     color: colors.textSecondary 
   },
   alertCard: { 
-    backgroundColor: '#FFF8D6', 
-    borderColor: '#FFE58F', 
+    backgroundColor: colors.warningBackground,
+    borderColor: colors.warning,
     borderWidth: 1, 
     elevation: 1 
   },
   alertText: { 
-    color: '#D97706', 
+    color: colors.warningText,
     fontSize: 15, 
     fontWeight: '600', 
     lineHeight: 22 
@@ -237,7 +244,7 @@ const styles = StyleSheet.create({
   },
   modalContent: {
     width: '100%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 24,
     padding: 24,
     shadowColor: '#000',
@@ -249,7 +256,7 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#2C3E50',
+    color: colors.text,
     marginBottom: 20,
     textAlign: 'center',
   },
@@ -258,14 +265,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 16,
     borderRadius: 16,
-    backgroundColor: '#F7F9FC',
+    backgroundColor: colors.raised,
     marginBottom: 12,
     borderWidth: 1,
     borderColor: 'transparent',
   },
   networkOptionActive: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E0E0E0',
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
@@ -275,7 +282,7 @@ const styles = StyleSheet.create({
   networkOptionText: {
     fontSize: 16,
     marginLeft: 16,
-    color: '#2C3E50',
+    color: colors.text,
   },
   brokerStatusBadge: {
     flexDirection: 'row',
@@ -288,12 +295,12 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start', // Ôm sát text thay vì kéo dài hết màn hình
   },
   brokerConnected: {
-    backgroundColor: '#E8F5E9',
-    borderColor: '#C8E6C9',
+    backgroundColor: colors.onlineBackground,
+    borderColor: colors.border,
   },
   brokerDisconnected: {
-    backgroundColor: '#FFEBEE',
-    borderColor: '#FFCDD2',
+    backgroundColor: colors.offlineBackground,
+    borderColor: colors.border,
   },
   statusDot: {
     width: 8,
@@ -302,19 +309,19 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   dotConnected: {
-    backgroundColor: '#4CAF50',
+    backgroundColor: colors.onlineText,
   },
   dotDisconnected: {
-    backgroundColor: '#F44336',
+    backgroundColor: colors.offlineText,
   },
   brokerStatusText: {
     fontSize: 13,
     fontWeight: '600',
   },
   textConnected: {
-    color: '#2E7D32',
+    color: colors.onlineText,
   },
   textDisconnected: {
-    color: '#C62828',
+    color: colors.offlineText,
   },
 });

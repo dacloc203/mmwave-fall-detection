@@ -1,23 +1,29 @@
 import React from 'react';
+import { AppColors } from '../theme/colors';
+import { useThemeStyles } from '../theme/useAppTheme';
 import { Modal, View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import { colors } from '../theme/colors';
+
 
 interface AlertModalProps {
   visible: boolean;
   onAcknowledge: () => void;
+  busy?: boolean;
+  error?: string | null;
 }
 
-export default function AlertModal({ visible, onAcknowledge }: AlertModalProps) {
+export default function AlertModal({ visible, onAcknowledge, busy = false, error }: AlertModalProps) {
+  const styles = useThemeStyles(createStyles);
   return (
-    <Modal visible={visible} transparent={true} animationType="fade">
+    <Modal visible={visible} transparent={true} animationType="fade" onRequestClose={() => undefined}>
       <View style={styles.container}>
         <View style={styles.alertBox}>
           <Text style={styles.icon}>⚠️</Text>
           <Text style={styles.title}>CẢNH BÁO TÉ NGÃ!</Text>
           <Text style={styles.message}>Hệ thống phát hiện có người vừa té ngã. Vui lòng kiểm tra ngay lập tức!</Text>
           
-          <TouchableOpacity style={styles.button} onPress={onAcknowledge}>
-            <Text style={styles.buttonText}>ĐÃ HIỂU & XÁC NHẬN</Text>
+          {error && <Text accessibilityRole="alert" style={styles.message}>{error}</Text>}
+          <TouchableOpacity style={styles.button} onPress={onAcknowledge} disabled={busy} accessibilityRole="button">
+            <Text style={styles.buttonText}>{busy ? 'ĐANG XÁC NHẬN…' : 'ĐÃ HIỂU & XÁC NHẬN'}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -25,7 +31,7 @@ export default function AlertModal({ visible, onAcknowledge }: AlertModalProps) 
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: 'rgba(255, 69, 58, 0.85)', // Nền đỏ mờ
@@ -34,7 +40,7 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   alertBox: {
-    backgroundColor: '#1E1E1E',
+    backgroundColor: colors.surface,
     padding: 30,
     borderRadius: 20,
     alignItems: 'center',
@@ -52,5 +58,5 @@ const styles = StyleSheet.create({
     borderRadius: 30,
     width: '100%',
   },
-  buttonText: { color: '#FFF', fontSize: 16, fontWeight: 'bold', textAlign: 'center' }
+  buttonText: { color: colors.background, fontSize: 16, fontWeight: 'bold', textAlign: 'center' }
 });

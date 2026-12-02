@@ -11,13 +11,12 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import { BlurView } from '@react-native-community/blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import BottomTabNavigator from './BottomTabNavigator';
-import { colors } from '../theme/colors';
+import { AppColors } from '../theme/colors';
+import { useAppTheme, useThemeStyles } from '../theme/useAppTheme';
+import SettingsScreen from '../screens/SettingsScreen';
 
 const Drawer = createDrawerNavigator();
 
-const PlaceholderSettings = () => (
-  <View style={{ flex: 1, backgroundColor: '#F2F2F7' }} />
-);
 
 // Xóa bỏ nút bấm bị trùng lặp bên trong menu trượt
 function CustomDrawerContent(props: any) {
@@ -29,6 +28,7 @@ function CustomDrawerContent(props: any) {
 }
 
 function HomeWithBlur(props: any) {
+  const { dark, colors } = useAppTheme();
   const isDrawerOpen = useDrawerStatus() === 'open';
 
   return (
@@ -38,9 +38,9 @@ function HomeWithBlur(props: any) {
       {isDrawerOpen && (
         <BlurView
           style={StyleSheet.absoluteFill} 
-          blurType="light"                
+          blurType={dark ? 'dark' : 'light'}
           blurAmount={15}                 
-          reducedTransparencyFallbackColor="rgba(255, 255, 255, 0.9)"
+          reducedTransparencyFallbackColor={colors.surface}
         />
       )}
     </View>
@@ -48,6 +48,8 @@ function HomeWithBlur(props: any) {
 }
 
 export default function AppNavigator() {
+  const { colors } = useAppTheme();
+  const styles = useThemeStyles(createStyles);
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
 
@@ -59,18 +61,18 @@ export default function AppNavigator() {
           headerShown: false, // TẮT HOÀN TOÀN header mặc định của React Navigation
           
           drawerStyle: { 
-            backgroundColor: 'transparent',
+            backgroundColor: colors.surface,
             width: 280,
           },
-          overlayColor: 'rgba(255, 255, 255, 0.1)', 
+          overlayColor: colors.overlay,
 
           drawerItemStyle: {
-            backgroundColor: '#FFFFFF',
+            backgroundColor: colors.surface,
             borderRadius: 16,
             marginBottom: 16,
             paddingVertical: 6,
             borderWidth: 1,
-            borderColor: '#F0F0F0',
+            borderColor: colors.border,
             elevation: 4,
             shadowColor: '#000',
             shadowOffset: { width: 0, height: 2 },
@@ -79,8 +81,8 @@ export default function AppNavigator() {
           },
           drawerActiveTintColor: colors.success,
           drawerInactiveTintColor: colors.textSecondary,
-          drawerActiveBackgroundColor: '#FFFFFF',
-          drawerInactiveBackgroundColor: '#FFFFFF',
+          drawerActiveBackgroundColor: colors.selected,
+          drawerInactiveBackgroundColor: colors.surface,
           drawerLabelStyle: {
             fontSize: 16,
             fontWeight: 'bold',
@@ -98,7 +100,7 @@ export default function AppNavigator() {
         />
         <Drawer.Screen 
           name="Settings" 
-          component={PlaceholderSettings} 
+          component={SettingsScreen}
           options={{ 
             drawerLabel: 'Cài đặt hệ thống',
             drawerIcon: ({ color }) => <Icon name="settings-outline" size={22} color={color} />
@@ -118,19 +120,21 @@ export default function AppNavigator() {
         ]}
         // Lệnh toggleDrawer tự động đóng/mở menu tùy thuộc vào trạng thái hiện tại
         onPress={() => navigation.dispatch(DrawerActions.toggleDrawer())}
+        accessibilityRole="button"
+        accessibilityLabel="Mở menu"
         activeOpacity={0.7}
       >
-        <Icon name="menu" size={26} color="#1C1C1E" />
+        <Icon name="menu" size={26} color={colors.text} />
       </TouchableOpacity>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) => StyleSheet.create({
   menuButton: {
     width: 48,
     height: 48,
-    backgroundColor: '#FFFFFF', 
+    backgroundColor: colors.surface,
     borderRadius: 24,           
     justifyContent: 'center',
     alignItems: 'center',

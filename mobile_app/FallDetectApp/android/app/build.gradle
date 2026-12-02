@@ -1,6 +1,7 @@
 apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
+apply plugin: "com.google.gms.google-services"
 
 /**
  * This is the configuration block to customize your React Native Android app.
@@ -72,6 +73,41 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+// Keep the user's release key local. Gradle properties/environment variables
+// remain available for an existing workstation/CI setup.
+def localSigning = new Properties()
+def localSigningFile = rootProject.file("keystore.properties")
+if (localSigningFile.isFile()) {
+    // Also accept UTF-8 BOM files created by Windows PowerShell/editors.
+    def signingText = localSigningFile.getText("UTF-8").replaceFirst(/^\uFEFF/, "")
+    localSigning.load(new StringReader(signingText))
+}
+def signingValue = { String name ->
+    localSigning.getProperty(name) ?: providers.gradleProperty(name)
+        .orElse(providers.environmentVariable(name)).getOrNull()
+}
+def signingValues = [
+    MYAPP_UPLOAD_STORE_FILE: signingValue("MYAPP_UPLOAD_STORE_FILE"),
+    MYAPP_UPLOAD_KEY_ALIAS: signingValue("MYAPP_UPLOAD_KEY_ALIAS"),
+    MYAPP_UPLOAD_STORE_PASSWORD: signingValue("MYAPP_UPLOAD_STORE_PASSWORD"),
+    MYAPP_UPLOAD_KEY_PASSWORD: signingValue("MYAPP_UPLOAD_KEY_PASSWORD"),
+]
+def demoApk = providers.gradleProperty("FALLDETECT_DEMO_APK").getOrElse("false").toBoolean()
+def windowsHost = System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows")
+File windowsCxxDirectory = null
+if (windowsHost) {
+    // A short staging path is necessary as well as object hashing: CMake
+    // cannot shorten an object whose target directory is already too deep.
+    def defaultCxxRoot = new File(rootProject.projectDir.canonicalFile.toPath().root.toFile(), "fd-cxx")
+    def configuredRoot = providers.gradleProperty("FALLDETECT_CXX_ROOT")
+        .orElse(providers.environmentVariable("FALLDETECT_CXX_ROOT")).getOrNull()
+    def cxxRoot = configuredRoot ? rootProject.file(configuredRoot) : defaultCxxRoot
+    def projectId = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(rootProject.projectDir.canonicalPath.getBytes("UTF-8"))
+        .encodeHex().toString().substring(0, 12)
+    windowsCxxDirectory = new File(cxxRoot, "app-${projectId}")
+}
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -84,6 +120,20 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "1.0"
+        if (windowsHost) {
+            externalNativeBuild {
+                cmake {
+                    arguments "-DCMAKE_OBJECT_PATH_MAX=240"
+                }
+            }
+        }
+    }
+    if (windowsHost) {
+        externalNativeBuild {
+            cmake {
+                buildStagingDirectory = windowsCxxDirectory
+            }
+        }
     }
     signingConfigs {
         debug {
@@ -92,18 +142,49 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            if (signingValues.MYAPP_UPLOAD_STORE_FILE) {
+                storeFile file(signingValues.MYAPP_UPLOAD_STORE_FILE)
+            }
+            storePassword = signingValues.MYAPP_UPLOAD_STORE_PASSWORD
+            keyAlias = signingValues.MYAPP_UPLOAD_KEY_ALIAS
+            keyPassword = signingValues.MYAPP_UPLOAD_KEY_PASSWORD
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            // Preserve custom release signing; use the demo key only on request.
+            signingConfig = demoApk ? signingConfigs.debug : signingConfigs.release
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
+    }
+}
+
+def validateApkSigning = tasks.register("validateApkSigning") {
+    group = "verification"
+    description = "Check required local release key settings; demo APKs use the existing debug key."
+    doLast {
+        if (!demoApk) {
+            def missing = signingValues.findAll { name, value -> !value }.keySet()
+            if (!missing.isEmpty()) {
+                throw new IllegalStateException("Missing release signing settings: ${missing.join(', ')}. " +
+                    "Use android/keystore.properties; see docs/windows-apk-build.md. " +
+                    "For an explicit demo build use -PFALLDETECT_DEMO_APK=true.")
+            }
+            if (!file(signingValues.MYAPP_UPLOAD_STORE_FILE).isFile()) {
+                throw new IllegalStateException("Release keystore is missing from the configured path. " +
+                    "Keep your existing key; do not create a replacement just to resolve a build-path error.")
+            }
+        }
+    }
+}
+tasks.configureEach {
+    if (name == "preReleaseBuild" || name == "validateSigningRelease") {
+        dependsOn(validateApkSigning)
     }
 }
 

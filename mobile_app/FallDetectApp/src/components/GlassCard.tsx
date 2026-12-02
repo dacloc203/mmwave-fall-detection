@@ -1,4 +1,6 @@
 import React from 'react';
+import { AppColors } from '../theme/colors';
+import { useThemeStyles } from '../theme/useAppTheme';
 import { View, StyleSheet, ViewProps } from 'react-native';
 
 interface GlassCardProps extends ViewProps {
@@ -6,6 +8,7 @@ interface GlassCardProps extends ViewProps {
 }
 
 export default function GlassCard({ children, style, ...props }: GlassCardProps) {
+  const styles = useThemeStyles(createStyles);
   return (
     // Lớp ngoài cùng tạo bóng tối (Góc dưới phải)
     <View style={[styles.darkShadow, style]} {...props}>
@@ -20,15 +23,15 @@ export default function GlassCard({ children, style, ...props }: GlassCardProps)
 }
 
 // Màu nền chuẩn của Neumorphism (BẮT BUỘC dùng chung cho cả nền app)
-const NEO_BG = '#F0F2F5'; 
 
-const styles = StyleSheet.create({
+
+const createStyles = (colors: AppColors) => StyleSheet.create({
   darkShadow: {
-    backgroundColor: NEO_BG,
+    backgroundColor: colors.card,
     borderRadius: 24,
     marginBottom: 20,
     // Bóng tối cho iOS
-    shadowColor: '#A6B4C8',
+    shadowColor: colors.shadow,
     shadowOffset: { width: 6, height: 6 },
     shadowOpacity: 0.6,
     shadowRadius: 10,
@@ -36,16 +39,16 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   lightShadow: {
-    backgroundColor: NEO_BG,
+    backgroundColor: colors.card,
     borderRadius: 24,
     // Bóng sáng hắt từ góc trên trái (Hoạt động hoàn hảo trên iOS)
-    shadowColor: '#FFFFFF',
+    shadowColor: colors.highlight,
     shadowOffset: { width: -6, height: -6 },
     shadowOpacity: 0.9,
     shadowRadius: 10,
   },
   innerCard: {
-    backgroundColor: NEO_BG,
+    backgroundColor: colors.card,
     borderRadius: 24,
     paddingVertical: 18,
     paddingHorizontal: 16,

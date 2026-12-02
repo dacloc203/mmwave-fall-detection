@@ -33,6 +33,11 @@ local.properties
 .cxx/
 *.keystore
 !debug.keystore
+*.jks
+*.p12
+*.pfx
+/android/release-signing.properties
+/android/keystore.properties
 .kotlin/
 
 # node.js

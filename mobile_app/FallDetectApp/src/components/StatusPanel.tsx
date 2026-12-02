@@ -1,4 +1,6 @@
 import React from 'react';
+import { AppColors } from '../theme/colors';
+import { useAppTheme, useThemeStyles } from '../theme/useAppTheme';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native'; // Thêm TouchableOpacity
 import Icon from 'react-native-vector-icons/Ionicons';
 import GlassCard from './GlassCard';
@@ -14,12 +16,14 @@ interface StatusPanelProps {
 }
 
 export default function StatusPanel({ title, subtitle, statusText, statusColor, iconName, iconLabel, onPress }: StatusPanelProps) {
+  const { colors } = useAppTheme();
+  const styles = useThemeStyles(createStyles);
   
   // Đóng gói nội dung bên trong lại
   const Content = (
     <View style={styles.container}>
       <View style={styles.iconBox}>
-        <Icon name={iconName} size={28} color="#A0A0A0" />
+        <Icon name={iconName} size={28} color={colors.iconText} />
         <Text style={styles.iconMiniText}>{iconLabel}</Text>
       </View>
       <View style={styles.textContainer}>
@@ -49,9 +53,9 @@ export default function StatusPanel({ title, subtitle, statusText, statusColor, 
     </GlassCard>
   );
 }
-const NEO_BG = '#F0F2F5';
 
-const styles = StyleSheet.create({
+
+const createStyles = (colors: AppColors) => StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -59,14 +63,14 @@ const styles = StyleSheet.create({
   iconBox: {
     width: 65,
     height: 65,
-    backgroundColor: '#1E1E1E', // Khối đen bo tròn
+    backgroundColor: colors.iconBackground, // Khối đen bo tròn
     borderRadius: 20,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 16,
   },
   iconMiniText: {
-    color: '#A0A0A0',
+    color: colors.iconText,
     fontSize: 10,
     marginTop: 2,
     fontWeight: '500',
@@ -78,34 +82,34 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#2C3E50',
+    color: colors.text,
     marginBottom: 4,
   },
   subtitle: {
     fontSize: 13,
-    color: '#7F8C8D',
+    color: colors.textSecondary,
   },
   
   /* --- Bố cục Nút bấm nổi --- */
   btnDarkShadow: {
-    backgroundColor: NEO_BG,
+    backgroundColor: colors.card,
     borderRadius: 12,
-    shadowColor: '#A6B4C8',
+    shadowColor: colors.shadow,
     shadowOffset: { width: 3, height: 3 },
     shadowOpacity: 0.5,
     shadowRadius: 5,
     elevation: 3,
   },
   btnLightShadow: {
-    backgroundColor: NEO_BG,
+    backgroundColor: colors.card,
     borderRadius: 12,
-    shadowColor: '#FFFFFF',
+    shadowColor: colors.highlight,
     shadowOffset: { width: -3, height: -3 },
     shadowOpacity: 0.9,
     shadowRadius: 5,
   },
   btnInner: {
-    backgroundColor: NEO_BG,
+    backgroundColor: colors.card,
     paddingVertical: 10,
     paddingHorizontal: 14,
     borderRadius: 12,
