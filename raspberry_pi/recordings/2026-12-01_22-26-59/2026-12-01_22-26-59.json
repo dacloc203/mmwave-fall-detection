@@ -1,0 +1,20 @@
+{
+  "source": "/dev/ttyUSB0",
+  "model": "/home/pi/Desktop/radar-fall-detection/raspberry_pi/models/mobilenet_v2_radar.pt",
+  "device_id": "pi-01",
+  "window_frames": 64,
+  "stride_frames": 5,
+  "name": "2026-12-01_22-26-59",
+  "started": "2026-12-01T22:26:59",
+  "ended": "2026-12-01T22:28:10",
+  "frames": 655,
+  "duration_sec": 65.5,
+  "windows": 118,
+  "fall_threshold": 0.55,
+  "alarms": [
+    {
+      "end_sec": 39.9,
+      "prob": 0.999
+    }
+  ]
+}

@@ -48,7 +48,7 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 - `SIMULATION_MODE = False` → radar + model thật; phím `f`/`w` bị khóa, `q`/`s`/`r` dùng được (cần `--keyboard`). `True` → chỉ core 2, ngã bằng `f`, relay/MQTT/SIM vẫn THẬT.
 - `SIM_MODE = "internet"`, `SIM_ALERT_ENABLED = False`; `DEVICE_ID` mặc định `pi-01`; broker `15.134.228.181:1883` (env `MQTT_HOST`).
 - GPIO BCM: `RELAY_PIN=24`, `BUTTON_PIN=16`, `PWR_EN_SIM=23`, LED chưa nối (`None`).
-- `RADAR_PORT=/dev/ttyUSB0`, `MODEL_PATH="models/mobilenet_v2_radar.pt"`, `FALL_THRESHOLD=0.55`, `CONFIRM_WINDOWS=3` (đổi từ 2 ngày 2026-11-29), `COOLDOWN_SECONDS=0`.
+- `RADAR_PORT=/dev/ttyUSB0`, `MODEL_PATH="models/mobilenet_v2_radar_live.pt"` (từ 2026-12-02; model cũ `mobilenet_v2_radar.pt` giữ làm backup), `FALL_THRESHOLD=0.55`, `CONFIRM_WINDOWS=3` (đổi từ 2 ngày 2026-11-29), `COOLDOWN_SECONDS=0`.
 - `HEARTBEAT_SECONDS=5`, `MQTT_ACK_TIMEOUT=10` (chỉ log, không tự SMS), `RECORD_ENABLED=True`, `RADAR_RETRY_SECONDS=5` (mất radar: thử lại mãi).
 
 ## Quy ước quan trọng
@@ -64,6 +64,25 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 ---
 
 ## Nhật ký các cuộc trò chuyện
+
+### 2026-12-02 — Push `raspberry_pi/` (bản ghi mới + model `_live`)
+
+**Yêu cầu:** push thư mục `raspberry_pi` vì có thêm bản ghi. Commit gồm 7 bản ghi chưa nhãn (`2026-11-29_21-44-54`, `2026-12-01_22-06-26`, `22-26-59`, `22-52-16`, `2026-12-02_00-22-09_kote`, `17-33-03_kote`, `17-42-56_kote`; `.png` vẫn bị ignore), `models/mobilenet_v2_radar_live.pt` (để khớp `config.MODEL_PATH`), `src/config.py`, `CLAUDE.md`. Rebase lên `origin/main` (commit 9463568 chỉ có `ai/`) rồi push thẳng `main`. Lưu ý: 3 thư mục `_kote` có tên khác tên file bên trong (`<giờ>.npy`) → `export_windows`/phát lại theo tên thư mục cần đổi tên cho khớp trước khi gán nhãn. Chưa gán nhãn các bản ghi này.
+
+### 2026-12-02 — Đưa model mới `mobilenet_v2_radar_live.pt` vào `models/` (giữ model cũ làm backup)
+
+**Yêu cầu:** lấy model mới từ GitHub (commit 9463568, `ai/outputs/checkpoints/mobilenet_v2_radar_live.pt`) về chạy trên Pi, giữ model cũ. Repo sparse nên dùng `git fetch` + `git show origin/main:ai/outputs/checkpoints/mobilenet_v2_radar_live.pt > models/mobilenet_v2_radar_live.pt` (đúng 9181387 byte; không checkout `ai/`, chưa merge commit). `config.MODEL_PATH` → `_live`; file cũ không đổi. Checkpoint mới không có threshold/consecutive → dùng config (0.55, K=3).
+**So sánh trên 4 bản ghi tập test (không có trong train của model mới), luật 0.55 + K=3:** cũ: bắt 3/3 ngã, báo nhầm 2 (16-56-37 lúc 33.9, 17-19-58 lúc 37.4). Mới: **bỏ sót ngã 1 của 14-32-51** (~51 s; P 0.63/0.50/…/0.56/0.38, cũ 0.80/…/0.62/0.89/0.74 vừa đủ báo), bắt ngã 2 (144.9) và 17-12-14 (43.9); hết báo nhầm 16-56-37 (P max 0.92, không đủ 3 liền), **vẫn báo nhầm 17-19-58** (36.9). Chỉ 4 bản ghi → chưa kết luận. Phát lại 17-12-14 qua 3 process với model mới: báo 43.9 s đúng; `tests/` 92/92. Chưa thử radar thật; chưa chạy 4 bản ghi mới (21-44-54, 22-06-26, 22-26-59, 22-52-16). Chưa commit.
+
+### 2026-12-01 — Vì sao `2026-12-01_22-06-26.png` toàn đốm vàng (không phải lỗi radar)
+
+**Nguyên nhân:** `src/tools/plot_recording.py` đặt thang màu = percentile 1–99% của CẢ bản ghi. Bản ghi 1033.8 s này ~94% thời gian phòng trống (chuyển động chỉ 1.3% thời gian, người vào ~950 s) → ngưỡng 99% chỉ 51.7 dB (= nền + 5 dB) thay vì ~65–67 dB như bản ghi khác → nhiễu nền bình thường bị tô vàng.
+**Dữ liệu radar bình thường:** nhiễu nền 46.5 dB ổn định suốt 17 phút (bản khác 46.7–47.2), |IQ| max 888 (không bão hòa), 10338 frame = 1033.8 s (không mất frame). Vẽ lại đoạn 900–1033 s với thang cố định 38.7–66.5 dB → giống các bản khác. Model không bị ảnh hưởng (chuẩn hóa từng cửa sổ riêng). Phòng trống 0–840 s: P max 0.72, chuỗi dài nhất ≥0.55 là 2 cửa sổ → K=3 không báo (K=2 sẽ báo nhầm 1 lần). Chưa sửa `plot_recording.py` (đề xuất thang màu theo nhiễu nền), chưa gán nhãn 3 bản ghi mới.
+
+### 2026-12-01 — Pull 3 commit mới về Pi (chỉ thư mục `raspberry_pi`)
+
+**Yêu cầu:** lấy commit mới từ GitHub nhưng chỉ phần `raspberry_pi`. Repo trên Pi đã là partial clone `blob:none` + sparse checkout `raspberry_pi` → `git pull --ff-only origin main` (02d9645 → cbb8486) chỉ cập nhật `raspberry_pi/`, không tải `ai/` (72 file thay đổi bên đó). 3 bản ghi chưa commit (`2026-11-29_21-44-54`, `2026-12-01_22-06-26`, `2026-12-01_22-26-59`) giữ nguyên, chưa có nhãn.
+**Kiểm tra trên Pi sau pull:** `tests/` 92/92 đạt; chạy `--mock --console --keyboard` 20 s, q thoát bình thường (cấu trúc `alert/mqtt/`, `alert/sim/` mới chạy được trên Pi). Chưa thử GPIO/MQTT/SIM thật sau khi tách thư mục.
 
 ### 2026-12-01 — Cắt cửa sổ theo stride riêng từng nhóm trong `export_windows.py`
 

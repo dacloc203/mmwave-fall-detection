@@ -67,7 +67,10 @@ RADAR_RETRY_SECONDS = 5.0
 # ---- Model (core 1) ----
 # Checkpoint MobileNetV2 (dict 'model_state_dict', 2 lớp, lớp 1 = ngã).
 # Đường dẫn tuyệt đối, hoặc tương đối với thư mục raspberry_pi.
-MODEL_PATH = "models/mobilenet_v2_radar.pt"
+# 2026-12-02: dùng model _live (train thêm dữ liệu báo nhầm thực tế, commit 9463568).
+# Quay lại model cũ: đổi thành "models/mobilenet_v2_radar.pt" (file cũ vẫn giữ nguyên),
+# hoặc chạy một lần với --checkpoint models/mobilenet_v2_radar.pt.
+MODEL_PATH = "models/mobilenet_v2_radar_live.pt"
 TORCH_THREADS = 1    # Đo trên Pi 4: 1 thread ~210 ms/lần, nhanh hơn 2 thread.
 # Cửa sổ 64 frame (6.4 s) và bước 5 frame (0.5 s) cố định trong model/spectrogram.py.
 
