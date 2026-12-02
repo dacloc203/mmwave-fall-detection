@@ -48,9 +48,18 @@ DEFAULT_FALL_STRIDE_SEC = 1.0
 DEFAULT_NONFALL_STRIDE_SEC = 3.2
 
 
+def find_recording_file(folder: Path, name: str, suffix: str) -> Path | None:
+    """Tìm <name><suffix>, hoặc file duy nhất *<suffix> trong thư mục (khi tên thư mục có hậu tố như _kote)."""
+    direct = folder / f"{name}{suffix}"
+    if direct.exists():
+        return direct
+    matches = sorted(folder.glob(f"*{suffix}"))
+    return matches[0] if len(matches) == 1 else None
+
+
 def old_probs(folder, name):
-    path = folder / f"{name}.csv"
-    if not path.exists():
+    path = find_recording_file(folder, name, ".csv")
+    if path is None:
         return {}
     with open(path, newline="", encoding="utf-8") as f:
         return {round(float(r["end_sec"]), 1): float(r["prob"]) for r in csv.DictReader(f)}
@@ -86,6 +95,20 @@ def label_window(start_sec, end_sec, info):
     return label
 
 
+def lookup_prob(probs: dict, end_sec: float, tol: float = 0.2):
+    """Tra xác suất model cũ tại end_sec; cho phép lệch tối đa tol giây (khi bản ghi từng mất frame làm lệch pha 0.1–0.2 s)."""
+    key = round(end_sec, 1)
+    if key in probs:
+        return probs[key]
+    best_p, best_d = None, tol + 1e-9
+    for d in (-0.2, -0.1, 0.1, 0.2):
+        if abs(d) <= best_d:
+            cand = round(key + d, 1)
+            if cand in probs and abs(d) < best_d:
+                best_p, best_d = probs[cand], abs(d)
+    return best_p
+
+
 def select_windows(n_frames: int, info: dict, probs: dict,
                    hard_stride_sec: float = DEFAULT_HARD_STRIDE_SEC,
                    fall_stride_sec: float = DEFAULT_FALL_STRIDE_SEC,
@@ -105,7 +128,7 @@ def select_windows(n_frames: int, info: dict, probs: dict,
         label, _ = classify_window(start_sec, end_sec, info)
         if label != 0:
             continue
-        p_old = probs.get(round(end_sec, 1))
+        p_old = lookup_prob(probs, end_sec)
         if p_old is not None and p_old >= HARD_NEGATIVE_P:
             selected[sf] = dict(start_frame=sf, start_sec=start_sec, end_sec=end_sec,
                                 label=0, kind="hard_negative", p_old=p_old, fall=None)
@@ -116,7 +139,7 @@ def select_windows(n_frames: int, info: dict, probs: dict,
         label, fall = classify_window(start_sec, end_sec, info)
         if label == 1:
             selected[sf] = dict(start_frame=sf, start_sec=start_sec, end_sec=end_sec,
-                                label=1, kind="fall", p_old=probs.get(round(end_sec, 1)), fall=fall)
+                                label=1, kind="fall", p_old=lookup_prob(probs, end_sec), fall=fall)
 
     near_tol = hard_step // 2
     for sf in range(0, max_start + 1, nonfall_step):
@@ -126,7 +149,7 @@ def select_windows(n_frames: int, info: dict, probs: dict,
         label, _ = classify_window(start_sec, end_sec, info)
         if label != 0:
             continue
-        p_old = probs.get(round(end_sec, 1))
+        p_old = lookup_prob(probs, end_sec)
         if p_old is not None and p_old >= HARD_NEGATIVE_P:
             continue
         selected[sf] = dict(start_frame=sf, start_sec=start_sec, end_sec=end_sec,
@@ -152,7 +175,11 @@ def export(labels_path, out, hard_stride_sec=DEFAULT_HARD_STRIDE_SEC,
             print(f"[bỏ qua] {name}: status={info.get('status')}")
             continue
         folder = RECORDINGS / name
-        frames = np.load(folder / f"{name}.npy")
+        npy_file = find_recording_file(folder, name, ".npy")
+        if npy_file is None:
+            print(f"[bỏ qua] {name}: không thấy file .npy trong {folder}")
+            continue
+        frames = np.load(npy_file)
         probs = old_probs(folder, name)
         picked = select_windows(len(frames), info, probs,
                                 hard_stride_sec=hard_stride_sec,

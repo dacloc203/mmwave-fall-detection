@@ -278,7 +278,16 @@ def train_final(name: str, final_name: str = None) -> Path:
     torch.manual_seed(CONFIG["seed"])
     np.random.seed(CONFIG["seed"])
     _, selected, trials = load_metadata()
-    fit_trials, val_trials = split_train_val(trials["trial_id"].tolist(), trials, CONFIG["val_fraction"], CONFIG["seed"])
+    is_live = trials["trial_name"].str.contains("_live_", na=False)
+    live_trials = trials.loc[is_live, "trial_id"].tolist()
+    base_trials = trials.loc[~is_live, "trial_id"].tolist()
+    if live_trials and base_trials:
+        fit_base, val_trials = split_train_val(base_trials, trials, CONFIG["val_fraction"], CONFIG["seed"])
+        fit_trials = fit_base + live_trials
+        print(f"  [final {name}] giữ toàn bộ {len(live_trials)} trial live trong train; "
+              f"val = {len(val_trials)}/{len(base_trials)} trial gốc", flush=True)
+    else:
+        fit_trials, val_trials = split_train_val(trials["trial_id"].tolist(), trials, CONFIG["val_fraction"], CONFIG["seed"])
     model, _, best_epoch = train_one_fold(selected[selected["trial_id"].isin(fit_trials)],
                                           selected[selected["trial_id"].isin(val_trials)],
                                           EXPERIMENTS[name], log_prefix=f"  [final {name}] ")

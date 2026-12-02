@@ -225,6 +225,121 @@
           "cause": "báo TRƯỚC khi ngã, trong lúc chuyển động ra xa radar 138.5–140 s (người dùng xác nhận báo sai)"
         }
       ]
+    },
+    "2026-11-29_21-44-54": {
+      "status": "confirmed",
+      "has_fall": true,
+      "split": "train",
+      "activities": "ngã thật (người dùng xác nhận)",
+      "falls": [
+        {
+          "peak_sec": 23.7,
+          "motion_sec": [
+            23.4,
+            24.3
+          ],
+          "alarm_sec": 25.9,
+          "note": "Ngã thật, model cũ báo đúng 25.9 s."
+        }
+      ],
+      "false_alarms": []
+    },
+    "2026-12-01_22-06-26": {
+      "status": "confirmed",
+      "has_fall": false,
+      "split": "train",
+      "activities": "phòng trống ~17 phút (~94% thời gian), người vào vùng ~950 s, không ngã (người dùng xác nhận)",
+      "false_alarms": []
+    },
+    "2026-12-01_22-26-59": {
+      "status": "confirmed",
+      "has_fall": true,
+      "split": "train",
+      "activities": "ngã thật (người dùng xác nhận)",
+      "falls": [
+        {
+          "peak_sec": 32.3,
+          "motion_sec": [
+            31.9,
+            34.5
+          ],
+          "alarm_sec": 39.9,
+          "note": "Ngã thật, model cũ báo đúng 39.9 s."
+        }
+      ],
+      "false_alarms": []
+    },
+    "2026-12-01_22-52-16": {
+      "status": "confirmed",
+      "has_fall": false,
+      "split": "train",
+      "activities": "không té, model cũ báo nhầm 1 lần (người dùng xác nhận)",
+      "false_alarms": [
+        {
+          "alarm_sec": 158.9,
+          "cause": "báo nhầm (người dùng xác nhận không té)"
+        }
+      ]
+    },
+    "2026-12-02_00-22-09_kote": {
+      "status": "confirmed",
+      "has_fall": false,
+      "split": "train",
+      "activities": "không té, model _live báo nhầm 2 lần (người dùng xác nhận)",
+      "false_alarms": [
+        {
+          "alarm_sec": 39.4,
+          "cause": "báo nhầm trên model _live"
+        },
+        {
+          "alarm_sec": 385.9,
+          "cause": "báo nhầm trên model _live"
+        }
+      ]
+    },
+    "2026-12-02_17-33-03_kote": {
+      "status": "confirmed",
+      "has_fall": false,
+      "split": "train",
+      "activities": "không té, model _live báo nhầm 4 lần (người dùng xác nhận)",
+      "false_alarms": [
+        {
+          "alarm_sec": 47.5,
+          "cause": "báo nhầm trên model _live"
+        },
+        {
+          "alarm_sec": 188.0,
+          "cause": "báo nhầm trên model _live"
+        },
+        {
+          "alarm_sec": 220.5,
+          "cause": "báo nhầm trên model _live"
+        },
+        {
+          "alarm_sec": 276.0,
+          "cause": "báo nhầm trên model _live"
+        }
+      ]
+    },
+    "2026-12-02_17-42-56_kote": {
+      "status": "confirmed",
+      "has_fall": false,
+      "split": "test",
+      "activities": "không té, model _live báo nhầm 3 lần (người dùng xác nhận, giữ làm tập test)",
+      "false_alarms": [
+        {
+          "alarm_sec": 31.4,
+          "cause": "báo nhầm trên model _live"
+        },
+        {
+          "alarm_sec": 126.9,
+          "cause": "báo nhầm trên model _live"
+        },
+        {
+          "alarm_sec": 164.9,
+          "cause": "báo nhầm trên model _live"
+        }
+      ]
     }
   },
   "person_id": 8
