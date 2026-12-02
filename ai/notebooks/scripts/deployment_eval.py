@@ -1,7 +1,6 @@
 """Replay one retained model run at Pi cadence, select on val, then score test.
 
-Outputs: one shared packed DSP cache and six files per evaluated run.
-No training, calibration branches, stride comparisons or runtime policy export.
+Outputs: one shared packed DSP cache and validation/test tables per evaluated run.
 """
 from dataclasses import asdict, replace
 from hashlib import sha256
@@ -20,6 +19,9 @@ if str(ROOT) not in sys.path:
 from raspberry_pi.src.sensor.dsp import ColumnExtractor, FRAME_RATE
 from raspberry_pi.src.sensor.sources import load_iq_frames
 from raspberry_pi.src.model.spectrogram import WINDOW_SIZE, STRIDE, window_to_image
+
+THRESHOLD_CONSECUTIVE_SEARCH = pp.DEFAULT_SEARCH | {'cooldown_seconds': [0.]}
+VALIDATION_BA_TOLERANCE = 0.01
 
 
 def signature(value):
@@ -67,7 +69,8 @@ def prepare_inputs(root=ROOT):
                 print(f'DSP: {i + 1}/{len(trials)} trials', flush=True)
         np.savez_compressed(packed, **columns)
         write_json(stamp_path, dict(signature=signature(spec), spec=spec, sha256=pp.file_hash(packed)))
-    # Preserve the original selection flags at the exact original start frames.
+    # Preserve the original flags where the training and Pi grids intersect.
+    aligned = old[old.start_frame.mod(STRIDE).eq(0)]
     rows, checked = [], 0
     for (person, trial), group in old.groupby(['person_id', 'trial_id'], sort=False):
         db = columns[f'p{person}_{trial}']
@@ -85,25 +88,27 @@ def prepare_inputs(root=ROOT):
                                            atol=2e-7, rtol=0)
                 checked += 1
             rows.append(row)
-    if checked != len(old):
-        raise ValueError('Pi replay grid does not contain every original training window')
+    if checked != len(aligned):
+        raise ValueError('Pi replay grid is missing an aligned training window')
     windows = pd.DataFrame(rows, columns=old.columns)
     pd.testing.assert_series_equal(windows.groupby(['person_id', 'trial_id']).selected.sum(),
-                                   old.groupby(['person_id', 'trial_id']).selected.sum())
+                                   aligned.groupby(['person_id', 'trial_id']).selected.sum())
     windows.trial_id = 'p' + windows.person_id.astype(str) + '_' + windows.trial_id
     windows['label_id'] = windows.label.eq('fall').astype(int)
     hashes[packed.relative_to(root).as_posix()] = pp.file_hash(packed)
-    print(f'Inputs: {len(trials)} trials / {len(windows)} windows / stride {STRIDE / FRAME_RATE:g}s', flush=True)
+    print(f'Inputs: {len(trials)} trials / {len(windows)} windows / stride {STRIDE / FRAME_RATE:g}s; '
+          f'{len(old) - checked} original windows outside the Pi grid', flush=True)
     return dict(root=root, windows=windows, columns=columns, source_hashes=hashes,
                 signature=signature(spec))
 
 
 def replay_bundle(base, inputs, stream):
     trials = base.trials.copy()
-    counts = inputs['windows'].groupby('trial_id').size()
+    windows = inputs['windows'][inputs['windows'].trial_id.isin(trials.trial_id)]
+    counts = windows.groupby('trial_id').size()
     trials['n_windows'] = trials.trial_id.map(counts)
     trials['stride_sec'] = STRIDE / FRAME_RATE
-    return replace(base, windows=inputs['windows'], trials=trials,
+    return replace(base, windows=windows, trials=trials,
                    validation={base.seeds[0]: stream}, source_hashes=base.source_hashes | inputs['source_hashes'])
 
 
@@ -123,7 +128,7 @@ def _predict(model, frame, inputs, batch_size):
 
 
 def ensure_stream(inputs, base, role, folder, manifest, batch_size=32, threads=4):
-    """Infer once per role; the test path requires the persisted validation lock."""
+    """Replay raw probabilities. The deployment protocol also checks the persisted policy lock."""
     import torch
     from raspberry_pi.src.model.inference import FallClassifier
     if role not in ('val', 'test'):
@@ -153,7 +158,7 @@ def ensure_stream(inputs, base, role, folder, manifest, batch_size=32, threads=4
     saved = manifest.get('streams', {}).get(role, {})
     if path.is_file() and saved.get('signature') == signature(spec) and saved.get('sha256') == pp.file_hash(path):
         print(f'{base.out}: reused {role} probabilities', flush=True)
-        return pd.read_csv(path)
+        return pd.read_csv(path, float_precision='round_trip')
     torch.set_num_threads(threads)
     parts = []
     for fold, checkpoint in checkpoints.items():
@@ -168,13 +173,16 @@ def ensure_stream(inputs, base, role, folder, manifest, batch_size=32, threads=4
         frame = inputs['windows'][inputs['windows'].trial_id.isin(ids)].sort_values(['trial_id', 'start_frame'])
         classifier = FallClassifier(str(checkpoint), device='cpu')
         model = classifier.model.to(memory_format=torch.channels_last)
-        result = frame[['trial_id', 'window_id', 'start_frame', 'label_id']].copy()
+        result = frame[['person_id', 'trial_id', 'label', 'label_id', 'window_id', 'start_frame', 'selected']].rename(
+            columns={'label': 'trial_label', 'selected': 'window_selected'})
+        result['window_start_sec'] = frame.start_frame / FRAME_RATE
+        result['window_end_sec'] = result.window_start_sec + WINDOW_SIZE / FRAME_RATE
         result['prob'] = _predict(model, frame, inputs, batch_size)
         result['fold'] = fold
         parts.append(result)
         print(f'{base.out}: {role} fold {fold} / {len(frame)} windows', flush=True)
         del ckpt, classifier, model
-    stream = pd.concat(parts, ignore_index=True).sort_values(['fold', 'trial_id', 'window_id'])
+    stream = pd.concat(parts, ignore_index=True).sort_values(['fold', 'person_id', 'trial_id', 'start_frame'])
     pp.validate_stream(stream, replay_bundle(base, inputs, stream), role)
     stream.to_csv(path, index=False)
     manifest.setdefault('streams', {})[role] = dict(signature=signature(spec), spec=spec, sha256=pp.file_hash(path))
@@ -182,21 +190,61 @@ def ensure_stream(inputs, base, role, folder, manifest, batch_size=32, threads=4
     return stream
 
 
-def run_protocol(inputs, source_out='loso_p5_full', seed=0, experiment='radar_specaug', search=None):
-    """Compact joint validation search, persist lock, score fixed versus optimized."""
+def summarize_test_windows(test, policies, trials, summary):
+    from sklearn.metrics import f1_score, recall_score
+
+    keys = ['fold', 'method', 'threshold_on']
+    windows = test.loc[test.window_selected.eq(1)].merge(policies[keys], on='fold')
+    windows['prediction'] = windows.prob.ge(windows.threshold_on)
+
+    def metrics(group):
+        return dict(n_window=len(group), window_f1=f1_score(group.label_id, group.prediction, zero_division=0),
+                    window_recall=recall_score(group.label_id, group.prediction, zero_division=0))
+
+    overall = pd.DataFrame([dict(method=method, **metrics(group))
+                            for method, group in windows.groupby('method')])
+    person_keys = ['method', 'fold', 'person_id']
+    per_person = pd.DataFrame([dict(zip(person_keys, key), **metrics(group))
+                               for key, group in windows.groupby(person_keys)])
+    events = pd.DataFrame([dict(zip(person_keys, key), **pp.event_summary(group))
+                           for key, group in trials.groupby(person_keys)])
+    return (summary.merge(overall, on='method', validate='one_to_one'),
+            events.merge(per_person, on=person_keys, how='left', validate='one_to_one')
+            .merge(policies[keys + ['consecutive']], on=['fold', 'method'], validate='many_to_one'))
+
+
+def run_protocol(inputs, source_out='loso_p7_full', seed=1, experiment='radar_specaug', search=None, *,
+                 plateau_tolerance=0.0, objective='trial_f1'):
+    """Select on validation, persist the policy lock, then replay and score test."""
     root = inputs['root']
     if source_out not in pp.discover_runs(root, seed):
         raise ValueError(f'Choose a retained run: {source_out}')
-    settings = pp.DEFAULT_SEARCH if search is None else search
-    base = pp.load_bundle(root, source_out, experiment, (seed,))
-    folder = root / 'ai/outputs/postprocessing' / source_out
-    folder.mkdir(exist_ok=True)
+    trial_f1 = objective == 'trial_f1'
+    if objective not in ('trial_f1', 'balanced_accuracy') or (trial_f1 and (search is not None or plateau_tolerance)):
+        raise ValueError('Choose trial_f1 with data-derived candidates or balanced_accuracy with a grid')
+    settings = dict(thresholds='validation_probability_intervals', consecutive='validation_run_lengths',
+                    cooldown_seconds=[0.]) if trial_f1 else (pp.DEFAULT_SEARCH if search is None else search)
+    split = pd.read_csv(root / 'ai/outputs/logs' / source_out / 'split.csv')
+    base = pp.load_bundle(root, source_out, experiment, (seed,), person_ids=split.person_id.unique())
+    test_people = set()
+    if source_out.startswith('loso_'):
+        for fold, group in base.split.groupby('fold'):
+            held_out = group.loc[group.role.eq('test'), 'person_id'].unique()
+            if (len(held_out) != 1 or held_out[0] in test_people
+                    or group.loc[group.role.ne('test'), 'person_id'].isin(held_out).any()):
+                raise ValueError(f'Fold {fold}: test person must be absent from train and validation')
+            test_people.add(held_out[0])
+    folder_name = f'{source_out}_{pp.results_prefix(experiment, seed)}_f1' if trial_f1 else source_out
+    folder = root / 'ai/outputs/postprocessing' / folder_name
+    folder.mkdir(parents=True, exist_ok=True)
     path = folder / 'manifest.json'
     manifest = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
     validation = ensure_stream(inputs, base, 'val', folder, manifest)
     bundle = replay_bundle(base, inputs, validation)
-    pp.validate_stream(validation, bundle, 'val')
-    policies, grid = pp.select_policies(bundle, settings)
+    if trial_f1:
+        policies, grid = pp.select_f1_policies(bundle)
+    else:
+        policies, grid = pp.select_policies(bundle, settings, plateau_tolerance=plateau_tolerance)
     policies.to_csv(folder / 'selected_policies.csv', index=False)
     grid.to_csv(folder / 'validation_search.csv', index=False)
     code_paths = [Path(__file__), Path(pp.__file__), root / 'raspberry_pi/src/alert/alarm_rules.py']
@@ -204,10 +252,11 @@ def run_protocol(inputs, source_out='loso_p5_full', seed=0, experiment='radar_sp
     hashes = bundle.source_hashes | {p.relative_to(root).as_posix(): pp.file_hash(p) for p in code_paths + checkpoint_paths}
     manifest.update(schema_version=1, out=source_out, experiment=experiment, seed=seed, deployable=False,
                     stride_sec=STRIDE / FRAME_RATE, window_sec=WINDOW_SIZE / FRAME_RATE,
-                    objective='validation_balanced_accuracy', search=settings,
+                    objective=f'validation_{objective}', search=settings, plateau_tolerance=plateau_tolerance,
                     validation_lock=dict(source_hashes=hashes,
                         output_hashes={name: pp.file_hash(folder / name) for name in
                                        ('validation_probs.csv', 'selected_policies.csv', 'validation_search.csv')},
+                        objective=f'validation_{objective}', search=settings, plateau_tolerance=plateau_tolerance,
                         policies=json.loads(policies.to_json(orient='records'))),
                     limitations=['One seed; no between-seed uncertainty estimate.',
                                  'Short independent trials; no continuous-monitoring FA/hour claim.',
@@ -217,10 +266,21 @@ def run_protocol(inputs, source_out='loso_p5_full', seed=0, experiment='radar_sp
     write_json(path, manifest)  # Must exist on disk before any test predictions are read/computed.
     test = ensure_stream(inputs, base, 'test', folder, manifest)
     summary, trials = pp.score_locked(test, bundle, policies)
+    if trial_f1:
+        summary = pd.DataFrame([dict(method='optimized', **pp.summarize_trial_decisions(trials))])
+        by_person = pd.DataFrame([
+            dict(fold=fold, person_id=person, **pp.summarize_trial_decisions(events))
+            for (fold, person), events in trials.groupby(['fold', 'person_id'])
+        ]).merge(policies[['fold', 'threshold_on', 'consecutive']], on='fold', validate='many_to_one')
+    else:
+        summary, by_person = summarize_test_windows(test, policies, trials, summary)
     summary.to_csv(folder / 'test_summary.csv', index=False)
+    by_person.to_csv(folder / 'test_by_person.csv', index=False)
     manifest['test_summary_sha256'] = pp.file_hash(folder / 'test_summary.csv')
+    manifest['test_by_person_sha256'] = pp.file_hash(folder / 'test_by_person.csv')
     write_json(path, manifest)
-    return dict(bundle=bundle, policies=policies, grid=grid, summary=summary, trials=trials, folder=folder)
+    return dict(bundle=bundle, policies=policies, grid=grid, summary=summary, by_person=by_person, test=test,
+                trials=trials, folder=folder)
 
 
 if __name__ == '__main__':
