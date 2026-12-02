@@ -24,16 +24,18 @@ src/
     alarm_rules.py          Threshold, consecutive, cooldown dùng chung với AI
     gpio.py                 Thread actuator: relay BCM24, nút BCM16, PWR_EN_SIM BCM23, LED tùy chọn
     network.py              Thread network: điều phối MQTT + Wi-Fi + SIM theo SIM_MODE
-    mqtt.py                   MQTT, heartbeat, PUBACK, lệnh app, đổi route (bind IP Wi-Fi/PPP)
-    bridge_ack.py             Đồng bộ cảnh báo và ACK với bridge server
-    alert_delivery.py         Theo dõi QoS 1, PUBACK, timeout và TTL
-    wifi_monitor.py           Trạng thái liên kết wlan0 qua nmcli
-    sim_internet.py           SIM_MODE=internet: PPP, nguồn modem, cách ly UART, kiểm tra WAN
-    sms_network.py            SIM_MODE=call_sms: khi nào gửi SMS/gọi, khi nào cần nguồn modem
-    sim_alert.py, sim_modem.py  Worker SMS/gọi và lệnh AT A7680C
+    wifi_monitor.py         Trạng thái liên kết wlan0 qua nmcli
     keyboard.py             Phím f/s/w/r/q (đọc ở main process, gửi sang core 2)
-    sim.py                  Bản SMS cũ của src, chỉ còn cho hardware_check
-  tools/                  Replay, vẽ recording, demo, kiểm tra phần cứng, setup_sim_ppp, setup_wifi_probe
+    mqtt/                   Giao thức MQTT & ACK
+      client.py               MQTT, heartbeat, PUBACK, lệnh app, đổi route (bind IP Wi-Fi/PPP)
+      bridge_ack.py           Đồng bộ cảnh báo và ACK với bridge server
+      alert_delivery.py       Theo dõi QoS 1, PUBACK, timeout và TTL
+    sim/                    Dự phòng SIM 4G / SMS / gọi (A7680C)
+      modem.py                Lệnh AT A7680C
+      internet.py             SIM_MODE=internet: PPP, nguồn modem, cách ly UART, kiểm tra WAN
+      sms_network.py          SIM_MODE=call_sms: khi nào gửi SMS/gọi, khi nào cần nguồn modem
+      sms_alert.py            Worker SMS/gọi
+  tools/                  Replay, vẽ recording, kiểm tra phần cứng, setup_sim_ppp, setup_wifi_probe
 tests/                    Kiểm thử hồi quy; không chạy khi deploy
 deploy/                   Mẫu systemd và biến môi trường
 models/                   Model final và policy JSON đi kèm
@@ -65,8 +67,8 @@ chỉ SIM worker hoặc PPP dùng UART modem. Callback MQTT/nút/bàn phím đư
 `AlertManager` là nơi duy nhất thay đổi trạng thái hệ thống/cảnh báo. Khi dừng, còi tắt
 ngay, thread network dừng PPP/SMS trước rồi actuator mới hạ PWR_EN_SIM.
 
-`alarm_rules.py` chuyển xác suất CNN thành sự kiện ngã; `alert_delivery.py` theo dõi
-việc giao sự kiện đó. `bridge_ack.py` giữ ID/revision từ server và vòng đời ACK
+`alarm_rules.py` chuyển xác suất CNN thành sự kiện ngã; `mqtt/alert_delivery.py` theo dõi
+việc giao sự kiện đó. `mqtt/bridge_ack.py` giữ ID/revision từ server và vòng đời ACK
 nút vật lý; callback MQTT chỉ đưa trạng thái đã kiểm tra vào queue của nó.
 
 Radar lấy frame 10 Hz; CNN dùng window 6.4 s, dự đoán mỗi 0.5 s sau khi đủ dữ liệu.
@@ -90,7 +92,7 @@ kết quả CNN 10 s; lượt khởi động đầu có thêm thời gian gom wi
   được tạo lại nếu cần để bỏ bản MQTT còn nằm trong queue cũ.
 - SIM gom yêu cầu gần nhau, chỉ một job chờ/đang chạy, cooldown 120 s. Không tự
   gửi lại SMS sau timeout mơ hồ để tránh gửi trùng. Cuộc gọi có giới hạn 25 s
-  sau khi modem nhận lệnh gọi rồi gác máy bằng `ATH`.
+  sau khi modem nhận lệnh gọi rồi gác máy bằng `AT+CHUP` (kiểm tra lại qua `AT+CLCC`).
 - Heartbeat 5 s chứa boot ID, số thứ tự, uptime, trạng thái radar/model,
   tuổi kết quả CNN gần nhất, queue giao tin và mục `sim` (chế độ, nguồn modem,
   route wifi/sim). App bỏ heartbeat
@@ -146,7 +148,7 @@ python -m src.main --record thu6         # tên bản ghi (mặc định = giờ
 
 # Mô phỏng (SIMULATION_MODE=True): chỉ core 2; f=ngã, s, w=giả mất Wi-Fi, r, q. Relay/MQTT/SIM THẬT.
 python -m src.main --keyboard
-python -m src.tools.iot_demo --keyboard  # như trên nhưng mặc định chỉ console (--gpio/--mqtt để bật)
+python -m src.main --keyboard --console    # chỉ in ra màn hình, không mở GPIO/MQTT/SIM
 
 # Phát lại, không mở GPIO/MQTT/modem (thêm --gpio/--mqtt --multiprocess nếu muốn).
 python -m src.main thu2 --multiprocess

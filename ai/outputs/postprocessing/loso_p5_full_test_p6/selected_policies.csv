@@ -1,0 +1,11 @@
+seed,fold,method,threshold_on,consecutive,threshold_off,release_sec,merge_gap_sec,cooldown_sec,experiment,balanced_accuracy,event_recall,nonfall_alarm_rate,near_optimal_neighbors,n_fall,n_nonfall,within_ba_band
+0,0,optimized,0.7,3,0.7,0.0,0.0,0.0,radar_specaug,0.9503048780487805,0.925,0.024390243902439025,1,40,41,True
+0,1,optimized,0.6,1,0.6,0.0,0.0,0.0,radar_specaug,0.8418604651162791,0.8,0.11627906976744186,2,40,43,True
+0,2,optimized,0.6,3,0.6,0.0,0.0,0.0,radar_specaug,0.9258720930232558,0.875,0.023255813953488372,0,40,43,True
+0,3,optimized,0.6,2,0.6,0.0,0.0,0.0,radar_specaug,0.9136904761904762,0.875,0.047619047619047616,3,40,42,True
+0,4,optimized,0.4,3,0.4,0.0,0.0,0.0,radar_specaug,0.9386904761904762,0.925,0.047619047619047616,0,40,42,True
+0,0,optimized,0.6,3,0.6,0.0,0.0,0.0,baseline,0.9253048780487805,0.875,0.024390243902439025,0,40,41,True
+0,1,optimized,0.5,2,0.5,0.0,0.0,0.0,baseline,0.8043604651162791,0.725,0.11627906976744186,2,40,43,True
+0,2,optimized,0.6,3,0.6,0.0,0.0,0.0,baseline,0.9142441860465116,0.875,0.046511627906976744,0,40,43,True
+0,3,optimized,0.4,2,0.4,0.0,0.0,0.0,baseline,0.8779761904761905,0.875,0.11904761904761904,1,40,42,True
+0,4,optimized,0.4,3,0.4,0.0,0.0,0.0,baseline,0.8779761904761905,0.875,0.11904761904761904,0,40,42,True

@@ -22,8 +22,8 @@ Runtime duy nhất là **`src/`** (từ 2026-11-29). Chỉ chạy MỘT chương
 | `src/` | **Runtime đang dùng**, 3 process ghim core. Điểm vào `python -m src.main`; cấu hình tập trung `src/config.py`. Tài liệu: `README.md` |
 | `src/sensor/` | Core 0: XM125 (`xm125.py`), DSP cột Doppler, `Recorder` ghi frame thô |
 | `src/model/` | Core 1: spectrogram 6.4 s, MobileNetV2, policy |
-| `src/alert/` | Core 2: `manager.py` (dispatcher) + thread actuator `gpio.py` (relay BCM24, nút BCM16, PWR_EN_SIM BCM23) + thread network `network.py` (→ `mqtt.py`, `wifi_monitor.py`, `sim_internet.py`, `sms_network.py`, `sim_alert.py`, `sim_modem.py`); `keyboard.py` đọc ở main process |
-| `src/tools/` | plot_recording, replay, hardware_check, iot_demo, `setup_sim_ppp.py`, `setup_wifi_probe.py`, `export_windows.py` (xuất cửa sổ có nhãn từ `recordings/labels.json` → `recordings/_training_windows/`) |
+| `src/alert/` | Core 2: `manager.py` (dispatcher) + thread actuator `gpio.py` (relay BCM24, nút BCM16, PWR_EN_SIM BCM23) + thread network `network.py` (→ `wifi_monitor.py`, `mqtt/{client,bridge_ack,alert_delivery}.py`, `sim/{modem,internet,sms_network,sms_alert}.py`); `keyboard.py` đọc ở main process |
+| `src/tools/` | plot_recording, replay, hardware_check, `setup_sim_ppp.py`, `setup_wifi_probe.py`, `export_windows.py` (xuất cửa sổ có nhãn từ `recordings/labels.json` → `recordings/_training_windows/`) |
 | `code_IOT/` | **Chỉ để đối chiếu trên máy**, không dùng nữa; đã `git rm --cached` + `.gitignore` (không lên GitHub) |
 | `models/` | Checkpoint `.pt` (+ `.policy.json` cho model `_final`) |
 | `recordings/` | Bản ghi radar: `<tên>/<tên>.npy` (frame I/Q `(N,64,3)` complex64), `.csv`, `.png`, `.json`. **`recordings/labels.json` = nhãn thật (ngã/không ngã, thời điểm ngã, báo nhầm) — cập nhật mỗi khi người dùng mô tả một lần test** |
@@ -38,7 +38,6 @@ python -m src.main --keyboard              # chạy thật; q+Enter thoát (lưu
 python -m src.main --keyboard --mock       # radar giả của exptool, không cần XM125
 python -m src.main --console --mock        # không mở GPIO/MQTT/SIM (thử an toàn)
 python -m src.main --record thu6 / --no-record
-python -m src.tools.iot_demo --keyboard    # chỉ core 2, f/s/w/r/q, mặc định console
 python -m src.main <tên> --multiprocess    # phát lại bản ghi
 python -m src.tools.plot_recording <tên>   # vẽ lại png của bản ghi
 cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/tests   # test src (~9 s, 91 test)
@@ -57,7 +56,6 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 - Mỗi chức năng nằm đúng core: radar/DSP ở `sensor/`, model ở `model/`, mọi thứ IoT ở `alert/`.
 - Chỉ thread actuator (`gpio.py`) mở/ghi GPIO, kể cả PWR_EN_SIM; thread network chỉ gửi lệnh `sim_power_on/off`. Chỉ `AlertManager` đổi trạng thái. Khi dừng: tắt còi → đóng network (dừng PPP/SMS) → đóng actuator (hạ PWR_EN_SIM).
 - Stdin chỉ có ở main process: bàn phím gửi lệnh sang core 2 qua `control_q`.
-- `src/alert/sim.py` (SMS cũ theo PUBACK) chỉ còn cho `hardware_check`; runtime dùng `sim_alert.py`/`sim_modem.py`.
 - Cấu hình radar (`RADAR_SENSOR`, `RADAR_PROFILE`, `RADAR_PRF`) phải khớp lúc thu dữ liệu train.
 - Radar và modem SIM không được dùng chung cổng UART.
 - Bản ghi trong `recordings/` không được ghi đè (trùng tên → báo lỗi).
@@ -66,6 +64,33 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 ---
 
 ## Nhật ký các cuộc trò chuyện
+
+### 2026-12-01 — Cắt cửa sổ theo stride riêng từng nhóm trong `export_windows.py`
+
+**Yêu cầu:** Xuất cửa sổ bổ sung từ bản ghi thực tế với stride riêng: `hard_negative` (âm khó báo nhầm) `0.5 s`, `fall` `1.0 s`, `nonfall` thường `3.2 s`.
+**Thay đổi:**
+- `src/tools/export_windows.py`: tách `classify_window()`, `select_windows()`, thêm cờ `--hard-stride` (0.5 s), `--fall-stride` (1.0 s), `--nonfall-stride` (3.2 s), tránh trùng/sát `hard_negative` khi lấy mẫu `nonfall`, bổ sung cột `event_time_sec`, `event_start_sec`, `event_end_sec` vào `windows.csv`, dọn `npy/` trước khi xuất lại.
+- `tests/test_export_windows.py`: thêm `test_select_windows_uses_per_kind_strides`.
+**Kiểm tra:** `test_export_windows.py` + `test_runtime.py` (33/33 test đạt); chạy `export_windows.py` xuất lại `recordings/_training_windows/`: **train 200** (135 không ngã + 44 âm khó + 21 ngã), **test 113** (83 không ngã + 14 âm khó + 16 ngã). Chưa gộp vào `ai/data/` để train lại `--final`.
+
+### 2026-12-01 — Gộp `legacy.py` vào `modem.py` và dọn file thừa (`iot_demo.py`, `configs/`)
+
+**Yêu cầu:** Bỏ bớt các file thừa (`legacy.py`, `iot_demo.py`, `configs/radar_config.yaml` rỗng) mà không làm hỏng chức năng trên Pi và công cụ kiểm tra.
+**Thay đổi:**
+- `src/alert/sim/modem.py`: chuyển `identify()` và kiểm tra an toàn từ `legacy.py` vào (`send_sms` kiểm tra SĐT quốc tế + ASCII <= 160 ký tự; `call` gác máy bằng `AT+CHUP` + xác nhận `AT+CLCC`).
+- Cập nhật `src/tools/hardware_check.py`, `tests/test_sim.py`, `tests/test_runtime.py`, `README.md`, `CLAUDE.md`.
+- Xóa `src/alert/sim/legacy.py`, `src/tools/iot_demo.py`, `configs/radar_config.yaml` (và thư mục `configs/` rỗng).
+**Kiểm tra:** 91/91 unit test đạt (86 test trong sandbox + 5 test loopback MQTT trong `test_mqtt_transport.py`); kiểm tra import toàn bộ module thành công. Chưa thử trên phần cứng Raspberry Pi/A7680C thật sau khi gộp `AT+CHUP`/`AT+CLCC` vào `modem.py`.
+
+### 2026-11-30 — Tách `src/alert/` thành subpackage `mqtt/` và `sim/`
+
+**Yêu cầu:** Phân chia `src/alert/` (trước có 14 file ngang hàng) cho trực quan theo chức năng mà giữ nguyên toàn bộ hành vi runtime trên Pi (chọn Phương án A).
+**Thay đổi:**
+- Giữ ở `src/alert/`: `manager.py`, `alarm_rules.py`, `gpio.py`, `network.py`, `wifi_monitor.py`, `keyboard.py`.
+- Tạo `src/alert/mqtt/` (`__init__.py`, `client.py` ← `mqtt.py`, `bridge_ack.py`, `alert_delivery.py`).
+- Tạo `src/alert/sim/` (`__init__.py`, `modem.py` ← `sim_modem.py`, `internet.py` ← `sim_internet.py`, `sms_alert.py` ← `sim_alert.py`, `sms_network.py`, `legacy.py` ← `sim.py`).
+- Cập nhật import trong `src/alert/`, `src/workers.py`, `src/tools/hardware_check.py`, `tests/` và tài liệu `README.md`/`CLAUDE.md`.
+**Kiểm tra:** 91/91 unit test đạt (86 test trong sandbox + 5 test loopback MQTT trong `test_mqtt_transport.py`); kiểm tra import toàn bộ module `src.alert.*`, `src.main`, `src.workers`, `src.tools.*` thành công. Chưa chạy lại trên Raspberry Pi thật sau khi tách thư mục.
 
 ### 2026-11-29 — Dọn git và push lên GitHub
 
