@@ -1,5 +1,21 @@
 /* eslint-env jest */
 
+// React Native's StatusBar keeps its last setImmediate handle in a static field.
+// When a test mounts it under fake timers and a later test runs with real ones,
+// Node's real clearImmediate receives the stale fake handle. Node does not
+// validate it and decrements its internal immediate count, after which real
+// immediates (used by React's act()) stall and tests hang. Ignore such handles.
+{
+  const realClearImmediate = global.clearImmediate;
+  const probe = setImmediate(() => {});
+  const ImmediatePrototype = Object.getPrototypeOf(probe);
+  realClearImmediate(probe);
+  global.clearImmediate = handle => {
+    if (handle && Object.getPrototypeOf(handle) !== ImmediatePrototype) return;
+    realClearImmediate(handle);
+  };
+}
+
 jest.mock('@react-native-firebase/messaging', () => ({
   __esModule: true,
   getMessaging: jest.fn(() => ({ app: { name: '[DEFAULT]' } })),

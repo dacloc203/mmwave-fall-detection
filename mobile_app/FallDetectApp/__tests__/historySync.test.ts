@@ -34,6 +34,11 @@ test('disabled API never performs a request and missing auth does not send an an
   const target = createAppStore();
   await syncHistory({ ...config, baseUrl: '', deviceId: '' }, target);
   expect(target.getState().system.serverSync).toBe('unconfigured');
+  // A half-filled configuration is still unconfigured, not an API error.
+  await syncHistory({ ...config, deviceId: '' }, target);
+  expect(target.getState().system.serverSync).toBe('unconfigured');
+  await syncHistory({ ...config, baseUrl: '' }, target);
+  expect(target.getState().system.serverSync).toBe('unconfigured');
   await syncHistory({ ...config, getAccessToken: async () => null }, target);
   expect(target.getState().system.serverSync).toBe('auth-required');
   expect(fetchMock).not.toHaveBeenCalled();

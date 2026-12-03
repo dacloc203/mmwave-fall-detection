@@ -156,7 +156,7 @@ export default function DashboardScreen() {
                   onPress={() => handleNetworkChange('wifi')}
                 >
                   <Icon name="wifi" size={24} color={networkType === 'wifi' ? colors.success : colors.muted} />
-                  <Text style={[styles.networkOptionText, networkType === 'wifi' && {color: colors.success, fontWeight: 'bold'}]}>
+                  <Text style={[styles.networkOptionText, networkType === 'wifi' && styles.wifiOptionTextActive]}>
                     Mạng WiFi (Mặc định)
                   </Text>
                 </TouchableOpacity>
@@ -166,7 +166,7 @@ export default function DashboardScreen() {
                   onPress={() => handleNetworkChange('sim')}
                 >
                   <Icon name="cellular" size={24} color={networkType === 'sim' ? colors.warning : colors.muted} />
-                  <Text style={[styles.networkOptionText, networkType === 'sim' && {color: colors.warning, fontWeight: 'bold'}]}>
+                  <Text style={[styles.networkOptionText, networkType === 'sim' && styles.simOptionTextActive]}>
                     Mạng 4G (SIM A7680C)
                   </Text>
                 </TouchableOpacity>
@@ -278,6 +278,14 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     shadowOpacity: 0.05,
     shadowRadius: 4,
     elevation: 2,
+  },
+  wifiOptionTextActive: {
+    color: colors.success,
+    fontWeight: 'bold',
+  },
+  simOptionTextActive: {
+    color: colors.warning,
+    fontWeight: 'bold',
   },
   networkOptionText: {
     fontSize: 16,

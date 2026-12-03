@@ -2,7 +2,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import React, { useEffect } from 'react';
 import { syncHistory, cancelScheduledHistorySync } from './src/services/historySync';
 import { historyApiConfig } from './src/config/historyApi';
-import { ActivityIndicator, AppState, StatusBar, View } from 'react-native';
+import { ActivityIndicator, AppState, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
 import AppNavigator from './src/navigation/AppNavigator';
@@ -69,7 +69,7 @@ export default function App() {
   }, []);
   return (
     // 4. Bọc Provider ở ngoài cùng để toàn bộ các màn hình đều lấy được dữ liệu từ Store
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <GestureHandlerRootView style={styles.fill}>
       <Provider store={store}>
         <SafeAreaProvider>
           <ThemedNavigation />
@@ -84,10 +84,14 @@ function ThemedNavigation() {
   const theme = useAppTheme();
   const loaded = useSelector((state: RootState) => state.settings.loaded);
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+    <View style={[styles.fill, { backgroundColor: theme.colors.background }]}>
       <StatusBar barStyle={theme.dark ? 'light-content' : 'dark-content'} />
       {loaded ? <><NavigationContainer theme={theme.navigation}><AppNavigator /></NavigationContainer><ActiveFallAlert /></> :
-        <ActivityIndicator accessibilityLabel="Đang tải cài đặt" style={{ flex: 1 }} color={theme.colors.success} />}
+        <ActivityIndicator accessibilityLabel="Đang tải cài đặt" style={styles.fill} color={theme.colors.success} />}
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+});

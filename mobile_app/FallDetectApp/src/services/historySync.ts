@@ -14,7 +14,7 @@ export function syncHistory(config: HistoryApiConfig = historyApiConfig, target 
   return operation;
 }
 async function synchronize(config: HistoryApiConfig, target: typeof store) {
-  if (!config.baseUrl && !config.deviceId) {
+  if (!config.baseUrl || !config.deviceId) {
     target.dispatch(setServerSync('unconfigured'));
     return;
   }

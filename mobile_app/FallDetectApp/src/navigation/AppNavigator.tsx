@@ -2,6 +2,7 @@ import React from 'react';
 import { TouchableOpacity, StyleSheet, View } from 'react-native';
 import { 
   createDrawerNavigator, 
+  DrawerContentComponentProps,
   DrawerContentScrollView, 
   DrawerItemList,
   useDrawerStatus 
@@ -19,9 +20,9 @@ const Drawer = createDrawerNavigator();
 
 
 // Xóa bỏ nút bấm bị trùng lặp bên trong menu trượt
-function CustomDrawerContent(props: any) {
+function CustomDrawerContent(props: DrawerContentComponentProps) {
   return (
-    <DrawerContentScrollView {...props} contentContainerStyle={{ paddingTop: 120, paddingHorizontal: 10 }}>
+    <DrawerContentScrollView {...props} contentContainerStyle={staticStyles.drawerContent}>
       <DrawerItemList {...props} />
     </DrawerContentScrollView>
   );
@@ -32,7 +33,7 @@ function HomeWithBlur(props: any) {
   const isDrawerOpen = useDrawerStatus() === 'open';
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={staticStyles.fill}>
       <BottomTabNavigator {...props} />
       
       {isDrawerOpen && (
@@ -47,6 +48,12 @@ function HomeWithBlur(props: any) {
   );
 }
 
+// Render callbacks live outside the component so React Navigation receives
+// stable references instead of new component types on every render.
+const renderDrawerContent = (props: DrawerContentComponentProps) => <CustomDrawerContent {...props} />;
+const renderHomeIcon = ({ color }: { color: string }) => <Icon name="home-outline" size={22} color={color} />;
+const renderSettingsIcon = ({ color }: { color: string }) => <Icon name="settings-outline" size={22} color={color} />;
+
 export default function AppNavigator() {
   const { colors } = useAppTheme();
   const styles = useThemeStyles(createStyles);
@@ -54,9 +61,9 @@ export default function AppNavigator() {
   const insets = useSafeAreaInsets();
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={staticStyles.fill}>
       <Drawer.Navigator
-        drawerContent={(props) => <CustomDrawerContent {...props} />}
+        drawerContent={renderDrawerContent}
         screenOptions={{
           headerShown: false, // TẮT HOÀN TOÀN header mặc định của React Navigation
           
@@ -95,7 +102,7 @@ export default function AppNavigator() {
           component={HomeWithBlur} 
           options={{ 
             drawerLabel: 'Trang chủ',
-            drawerIcon: ({ color }) => <Icon name="home-outline" size={22} color={color} />
+            drawerIcon: renderHomeIcon,
           }} 
         />
         <Drawer.Screen 
@@ -103,21 +110,14 @@ export default function AppNavigator() {
           component={SettingsScreen}
           options={{ 
             drawerLabel: 'Cài đặt hệ thống',
-            drawerIcon: ({ color }) => <Icon name="settings-outline" size={22} color={color} />
+            drawerIcon: renderSettingsIcon,
           }} 
         />
       </Drawer.Navigator>
 
       {/* NÚT MENU DUY NHẤT - CỐ ĐỊNH TRÊN CÙNG */}
       <TouchableOpacity
-        style={[
-          styles.menuButton, 
-          { 
-            position: 'absolute', 
-            top: insets.top + 10, 
-            left: 20 
-          }
-        ]}
+        style={[styles.menuButton, { top: insets.top + 10 }]}
         // Lệnh toggleDrawer tự động đóng/mở menu tùy thuộc vào trạng thái hiện tại
         onPress={() => navigation.dispatch(DrawerActions.toggleDrawer())}
         accessibilityRole="button"
@@ -130,8 +130,15 @@ export default function AppNavigator() {
   );
 }
 
+const staticStyles = StyleSheet.create({
+  fill: { flex: 1 },
+  drawerContent: { paddingTop: 120, paddingHorizontal: 10 },
+});
+
 const createStyles = (colors: AppColors) => StyleSheet.create({
   menuButton: {
+    position: 'absolute',
+    left: 20,
     width: 48,
     height: 48,
     backgroundColor: colors.surface,

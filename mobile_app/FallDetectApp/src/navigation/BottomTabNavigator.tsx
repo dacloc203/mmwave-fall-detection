@@ -9,6 +9,18 @@ import { useAppTheme } from '../theme/useAppTheme';
 // 2. Khởi tạo Material Top Tab
 const Tab = createMaterialTopTabNavigator();
 
+const TAB_ICONS: Record<string, [focused: string, idle: string]> = {
+  Dashboard: ['eye', 'eye-outline'],
+  Logs: ['receipt', 'receipt-outline'],
+};
+
+// Defined outside the component so the tab bar gets a stable render callback.
+// Material Tabs không truyền sẵn size, ta tự đặt size là 24.
+const tabIconFor = (routeName: string) => ({ focused, color }: { focused: boolean; color: string }) => {
+  const [active, idle] = TAB_ICONS[routeName] ?? ['', ''];
+  return <Icon name={focused ? active : idle} size={24} color={color} />;
+};
+
 export default function BottomTabNavigator() {
   const { colors } = useAppTheme();
   return (
@@ -57,16 +69,7 @@ export default function BottomTabNavigator() {
           margin: 0,
         },
         
-        tabBarIcon: ({ focused, color }) => {
-          let iconName = '';
-          if (route.name === 'Dashboard') {
-            iconName = focused ? 'eye' : 'eye-outline';
-          } else if (route.name === 'Logs') {
-            iconName = focused ? 'receipt' : 'receipt-outline';
-          }
-          // Material Tabs không truyền sẵn size, ta tự đặt size là 24
-          return <Icon name={iconName} size={24} color={color} />;
-        },
+        tabBarIcon: tabIconFor(route.name),
       })}
     >
       <Tab.Screen name="Dashboard" component={DashboardScreen} options={{ tabBarLabel: 'Giám sát' }} />
