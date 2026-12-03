@@ -38,11 +38,19 @@ def link_or_copy(src: Path, dst: Path) -> None:
         shutil.copy2(src, dst)
 
 
-def build_dataset(base_dir: Path, live_dir: Path, out_dir: Path, run_export: bool = False) -> pd.DataFrame:
+def build_dataset(base_dir: Path, live_dir: Path, out_dir: Path, run_export: bool = False,
+                  hard_stride: float = 0.5, fall_stride: float = 1.0, nonfall_stride: float = 3.2) -> pd.DataFrame:
     live_csv = live_dir / "windows.csv"
     if run_export or not live_csv.is_file():
-        print(f"[build_live_dataset] Chạy {EXPORT_SCRIPT.relative_to(REPO_ROOT)}...", flush=True)
-        subprocess.run([sys.executable, str(EXPORT_SCRIPT), "--out", str(live_dir)], check=True)
+        print(f"[build_live_dataset] Chạy {EXPORT_SCRIPT.relative_to(REPO_ROOT)} "
+              f"(hard={hard_stride}s, fall={fall_stride}s, nonfall={nonfall_stride}s)...", flush=True)
+        subprocess.run([
+            sys.executable, str(EXPORT_SCRIPT),
+            "--out", str(live_dir),
+            "--hard-stride", str(hard_stride),
+            "--fall-stride", str(fall_stride),
+            "--nonfall-stride", str(nonfall_stride),
+        ], check=True)
 
     base_df = pd.read_csv(base_dir / "windows.csv")
     base_sel = base_df[base_df["selected"] == 1].copy()
@@ -81,6 +89,11 @@ def build_dataset(base_dir: Path, live_dir: Path, out_dir: Path, run_export: boo
     manifest["n_trials"] = int(merged.groupby(["person_id", "trial_id"]).ngroups)
     manifest["n_windows"] = int(len(merged))
     manifest["live_split_included"] = "train"
+    manifest["live_strides"] = {
+        "hard_sec": float(hard_stride),
+        "fall_sec": float(fall_stride),
+        "nonfall_sec": float(nonfall_stride),
+    }
     (out_dir / "dataset.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     n_base_fall = int((base_sel["label"] == "fall").sum())
@@ -100,8 +113,16 @@ def main():
     parser.add_argument("--live", type=Path, default=DEFAULT_LIVE_DIR)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR)
     parser.add_argument("--export", action="store_true", help="Chạy lại export_windows.py trước khi gộp")
+    parser.add_argument("--hard-stride", type=float, default=0.5,
+                        help="Bước trượt (giây) cho mẫu hard_negative khi export (mặc định 0.5)")
+    parser.add_argument("--fall-stride", type=float, default=1.0,
+                        help="Bước trượt (giây) cho mẫu fall live khi export (mặc định 1.0)")
+    parser.add_argument("--nonfall-stride", type=float, default=3.2,
+                        help="Bước trượt (giây) cho mẫu nonfall live khi export (mặc định 3.2)")
     args = parser.parse_args()
-    build_dataset(args.base, args.live, args.out, run_export=args.export)
+    build_dataset(args.base, args.live, args.out, run_export=args.export,
+                  hard_stride=args.hard_stride, fall_stride=args.fall_stride,
+                  nonfall_stride=args.nonfall_stride)
 
 
 if __name__ == "__main__":

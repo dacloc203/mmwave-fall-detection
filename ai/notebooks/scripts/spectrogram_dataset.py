@@ -81,10 +81,17 @@ def fall_time_shift_bounds(row) -> tuple[int, int] | None:
 class SpectrogramDataset(Dataset):
     """Ảnh .npy xám [0,1] 224x224 -> 3 kênh, chuẩn hóa ImageNet. augmentation (tên trong AUGMENTATIONS) chỉ dùng cho tập train."""
 
-    def __init__(self, frame: pd.DataFrame, augmentation: str = None):
+    def __init__(self, frame: pd.DataFrame, augmentation: str = None, sample_weights=None):
         self.frame = frame.reset_index(drop=True)
         self.augment = AUGMENTATIONS[augmentation] if augmentation else None
         self.rng = np.random.default_rng(np.random.randint(2 ** 31))
+        if sample_weights is None:
+            self.sample_weights = None
+        else:
+            weights = np.asarray(sample_weights, dtype=np.float32)
+            if len(weights) != len(self.frame):
+                raise ValueError(f"Số sample_weights ({len(weights)}) khác số mẫu ({len(self.frame)})")
+            self.sample_weights = weights
 
     def __len__(self):
         return len(self.frame)
@@ -95,4 +102,8 @@ class SpectrogramDataset(Dataset):
         if self.augment:
             image = self.augment(image, self.rng, time_bounds=fall_time_shift_bounds(row))
         x = torch.from_numpy(np.ascontiguousarray(image)).unsqueeze(0).repeat(3, 1, 1)
-        return (x - IMAGENET_MEAN) / IMAGENET_STD, torch.tensor(row["label_id"], dtype=torch.long)
+        x = (x - IMAGENET_MEAN) / IMAGENET_STD
+        y = torch.tensor(row["label_id"], dtype=torch.long)
+        if self.sample_weights is None:
+            return x, y
+        return x, y, torch.tensor(self.sample_weights[index], dtype=torch.float32)

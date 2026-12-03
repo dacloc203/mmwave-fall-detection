@@ -38,7 +38,7 @@ ai/data/processed/person_*/*/*
 !ai/data/processed/person_*/*/*_spec_*.npy
 # Bản lưu dataset stride 0.5 s trước khi chuyển processed sang stride 1 s
 ai/data/processed_05s/
-ai/data/processed_live/
+ai/data/processed_live*/
 ai/outputs/figures/
 # Bỏ qua checkpoint của lần train mới. Các checkpoint từng được Git theo dõi
 # vẫn được giữ để máy khác có thể review/replay các bộ model hiện có.
@@ -74,3 +74,6 @@ ai/outputs/postprocessing/.cache/
 ai/outputs/postprocessing/*/validation_probs.csv
 ai/outputs/postprocessing/*/test_probs.csv
 ai/outputs/postprocessing/*/validation_search.csv
+
+# Local agent instructions (không push lên repo)
+AGENTS.md

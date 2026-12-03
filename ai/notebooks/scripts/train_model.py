@@ -105,31 +105,61 @@ def classification_metrics(labels, probs, threshold: float = 0.5) -> dict:
             "f1": f1_score(labels, preds, zero_division=0)}
 
 
+def compute_sample_weights(frame: pd.DataFrame, live_weight: float) -> np.ndarray | None:
+    """Trọng số mẫu cho tập train khi dùng --live-weight != 1.0: áp live_weight cho hard_negative và fall live."""
+    if live_weight == 1.0:
+        return None
+    if not np.isfinite(live_weight) or live_weight <= 0:
+        raise ValueError(f"--live-weight phải hữu hạn và > 0 (nhận {live_weight})")
+    if "kind" not in frame.columns:
+        raise ValueError("Dataset thiếu cột 'kind' để áp --live-weight (cần build bằng build_live_dataset.py)")
+    is_live = frame["trial_name"].str.contains("_live_", na=False)
+    boosted = is_live & frame["kind"].isin(["hard_negative", "fall"])
+    weights = np.ones(len(frame), dtype=np.float32)
+    weights[boosted.to_numpy()] = float(live_weight)
+    return weights
+
+
 def run_epoch(model, loader, criterion, optimizer=None):
     training = optimizer is not None
     model.train(training)
     if training and not any(p.requires_grad for p in model.features.parameters()):
         # Classifier-only: giữ cả running mean/variance của BatchNorm trong backbone.
         model.features.eval()
-    total_loss, labels, probs = 0.0, [], []
-    for x, y in loader:
-        x, y = x.to(DEVICE), y.to(DEVICE)
+    total_loss, total_weight, labels, probs = 0.0, 0.0, [], []
+    for batch in loader:
+        if len(batch) == 3:
+            x, y, w = batch
+            x, y, w = x.to(DEVICE), y.to(DEVICE), w.to(DEVICE)
+        else:
+            x, y = batch
+            x, y, w = x.to(DEVICE), y.to(DEVICE), None
         with torch.set_grad_enabled(training):
             logits = model(x)
-            loss = criterion(logits, y)
+            if w is None:
+                loss = criterion(logits, y)
+                batch_weight = float(len(y))
+                batch_loss_sum = loss.item() * batch_weight
+            else:
+                per_sample = nn.functional.cross_entropy(logits, y, reduction="none")
+                batch_weight = float(w.sum().item())
+                loss = (per_sample * w).sum() / w.sum()
+                batch_loss_sum = float((per_sample * w).sum().item())
             if training:
                 optimizer.zero_grad()
                 loss.backward()
                 optimizer.step()
-        total_loss += loss.item() * len(y)
+        total_loss += batch_loss_sum
+        total_weight += batch_weight
         labels.extend(y.cpu().numpy())
         probs.extend(torch.softmax(logits, 1)[:, 1].detach().cpu().numpy())
-    return total_loss / len(loader.dataset), np.array(labels), np.array(probs)
+    return total_loss / max(total_weight, 1e-12), np.array(labels), np.array(probs)
 
 
-def train_one_fold(train_df, val_df, augmentation: str = None, log_prefix: str = ""):
+def train_one_fold(train_df, val_df, augmentation: str = None, log_prefix: str = "", train_weights=None):
     """Huấn luyện với dừng sớm theo val loss; in log từng epoch. Trả về (model tốt nhất, lịch sử, epoch tốt nhất)."""
-    train_loader = DataLoader(SpectrogramDataset(train_df, augmentation), batch_size=CONFIG["batch_size"], shuffle=True)
+    train_loader = DataLoader(SpectrogramDataset(train_df, augmentation, sample_weights=train_weights),
+                              batch_size=CONFIG["batch_size"], shuffle=True)
     val_loader = DataLoader(SpectrogramDataset(val_df), batch_size=CONFIG["batch_size"])
     model = build_model()
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -274,7 +304,7 @@ def summarize_run(fold_metrics, stream_probs, val_stream_probs, trials, frame_ra
 # ---------------------------------------------------------------
 # Model cuối (train/validation nội bộ) cho Raspberry Pi
 # ---------------------------------------------------------------
-def train_final(name: str, final_name: str = None) -> Path:
+def train_final(name: str, final_name: str = None, live_weight: float = 1.0) -> Path:
     torch.manual_seed(CONFIG["seed"])
     np.random.seed(CONFIG["seed"])
     _, selected, trials = load_metadata()
@@ -288,9 +318,20 @@ def train_final(name: str, final_name: str = None) -> Path:
               f"val = {len(val_trials)}/{len(base_trials)} trial gốc", flush=True)
     else:
         fit_trials, val_trials = split_train_val(trials["trial_id"].tolist(), trials, CONFIG["val_fraction"], CONFIG["seed"])
-    model, _, best_epoch = train_one_fold(selected[selected["trial_id"].isin(fit_trials)],
-                                          selected[selected["trial_id"].isin(val_trials)],
-                                          EXPERIMENTS[name], log_prefix=f"  [final {name}] ")
+    fit_df = selected[selected["trial_id"].isin(fit_trials)].reset_index(drop=True)
+    val_df = selected[selected["trial_id"].isin(val_trials)].reset_index(drop=True)
+    train_weights = compute_sample_weights(fit_df, live_weight)
+    if train_weights is not None:
+        is_live_win = fit_df["trial_name"].str.contains("_live_", na=False)
+        n_hn = int((is_live_win & (fit_df["kind"] == "hard_negative")).sum())
+        n_lf = int((is_live_win & (fit_df["kind"] == "fall")).sum())
+        eff_fall = float(train_weights[fit_df["label_id"] == 1].sum())
+        eff_non = float(train_weights[fit_df["label_id"] == 0].sum())
+        print(f"  [final {name}] live_weight={live_weight:g} cho {n_hn} hard_negative + {n_lf} fall live | "
+              f"hiệu dụng non-fall/fall = {eff_non:.1f}/{eff_fall:.1f} ({eff_non / max(eff_fall, 1e-9):.2f}:1)",
+              flush=True)
+    model, _, best_epoch = train_one_fold(fit_df, val_df, EXPERIMENTS[name],
+                                          log_prefix=f"  [final {name}] ", train_weights=train_weights)
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
     filename = final_name or f"mobilenet_v2_{name.replace('_specaug', '')}.pt"
     if not filename.endswith(".pt"):
@@ -298,6 +339,7 @@ def train_final(name: str, final_name: str = None) -> Path:
     path = CHECKPOINT_DIR / filename
     torch.save({"model_state_dict": model.state_dict(), "config": CONFIG, "experiment": name,
                 "best_epoch": best_epoch,
+                "live_weight": float(live_weight),
                 "augmentation_policy": dict(RADAR_SPECAUG) if EXPERIMENTS[name] == "radar_specaug" else None,
                 "trials": {"train": fit_trials, "val": val_trials},
                 "source_dataset": {"processed": str(PROCESSED_DIR), "metadata_sha256": {
@@ -337,6 +379,8 @@ def main():
                         help="Huấn luyện model cuối trên toàn bộ dữ liệu cho cấu hình này (bỏ qua cross-validation)")
     parser.add_argument("--final-name", default=None,
                         help="Tên file checkpoint đầu ra khi dùng --final (lưu trong ai/outputs/checkpoints/, mặc định mobilenet_v2_<cấu hình>.pt)")
+    parser.add_argument("--live-weight", type=float, default=1.0,
+                        help="Trọng số loss cho mẫu hard_negative và fall live khi dùng --final (mặc định 1.0 = không tăng trọng số)")
     parser.add_argument("--processed", type=Path, default=None,
                         help="Thư mục dataset (mặc định ai/data/processed)")
     args = parser.parse_args()
@@ -344,6 +388,10 @@ def main():
         parser.error("--split-file chỉ dùng cho CV/LOSO, không dùng cùng --final")
     if args.final_name and not args.final:
         parser.error("--final-name chỉ dùng cùng --final")
+    if args.live_weight != 1.0 and not args.final:
+        parser.error("--live-weight chỉ dùng cùng --final")
+    if not np.isfinite(args.live_weight) or args.live_weight <= 0:
+        parser.error("--live-weight phải là số dương hữu hạn")
     if args.final_name and (Path(args.final_name).name != args.final_name or args.final_name in (".", "..")):
         parser.error("--final-name chỉ nhận tên file, không chứa dấu gạch chéo")
     if args.device == "cuda" and not torch.cuda.is_available():
@@ -361,7 +409,7 @@ def main():
         print(f"GPU: {torch.cuda.get_device_name(0)} | PyTorch: {torch.__version__} | CUDA: {torch.version.cuda}", flush=True)
 
     if args.final:
-        print(f"Đã lưu model cuối: {train_final(args.final, args.final_name)}")
+        print(f"Đã lưu model cuối: {train_final(args.final, args.final_name, live_weight=args.live_weight)}")
         return
 
     out_dir = LOGS_DIR / args.out_name
