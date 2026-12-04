@@ -148,6 +148,46 @@ class ManagerTests(unittest.TestCase):
         self.assertFalse(alarm.update(.9, 7.4))
         self.assertTrue(alarm.update(.9, 11.4))
 
+    def test_pre_alarm_cancelled_locally_never_notifies_network(self):
+        manager, incoming, reports, _, gpio, network = self.launch(pre_alarm_sec=.3)
+        incoming.put(('ready', .5, 1, 0., .5))
+        incoming.put(('window', 0, 6.4, .9, 0., 0.))
+        self.assertTrue(gpio.fall.wait(1))
+        self.assertFalse(network.fall.is_set())
+        telemetry = [e for e in network.events if e['type'] == 'telemetry']
+        self.assertFalse(any(e['state']['alarm_on'] for e in telemetry))
+        manager.post_command('silence', acknowledge=True)
+        self.assertTrue(gpio.silenced.wait(1))
+        self.assertFalse(gpio.events[-1]['state']['alarm_on'])
+        time.sleep(.4)
+        self.assertEqual([e for e in network.events if e['type'] in ('fall', 'silence')], [])
+        self.assertEqual(reports.get(timeout=1)[0], 'window')
+
+    def test_pre_alarm_escalates_to_network_after_timeout(self):
+        manager, incoming, _, _, gpio, network = self.launch(pre_alarm_sec=.08)
+        incoming.put(('ready', .5, 1, 0., .5))
+        incoming.put(('window', 0, 6.4, .9, 0., 0.))
+        self.assertTrue(gpio.fall.wait(1))
+        self.assertFalse(network.fall.is_set())
+        self.assertTrue(network.fall.wait(1))
+        self.assertTrue([e for e in network.events if e['type'] == 'fall'][0]['state']['alarm_on'])
+        manager.post_command('silence', acknowledge=True)
+        self.assertTrue(network.silenced.wait(1))
+        silence_net = [e for e in network.events if e['type'] == 'silence']
+        self.assertTrue(silence_net[-1]['acknowledge'])
+
+    def test_pre_alarm_power_off_cancels_before_network(self):
+        manager, incoming, _, _, gpio, network = self.launch(pre_alarm_sec=.3)
+        incoming.put(('ready', .5, 1, 0., .5))
+        incoming.put(('window', 0, 6.4, .9, 0., 0.))
+        self.assertTrue(gpio.fall.wait(1))
+        manager.post_command('off')
+        deadline = time.monotonic() + 1
+        while manager.state['system_on'] and time.monotonic() < deadline:
+            time.sleep(.005)
+        time.sleep(.4)
+        self.assertEqual([e for e in network.events if e['type'] == 'fall'], [])
+
 
 class GpioTests(unittest.TestCase):
     def test_button_emits_once_on_debounced_release(self):
@@ -400,6 +440,20 @@ class EntryPointTests(unittest.TestCase):
         self.assertTrue(live['gpio'] and live['mqtt'] and live['sim'])
         console = make_alert_options(parser.parse_args(['--console']), parser, live=True)
         self.assertFalse(console['gpio'] or console['mqtt'] or console['sim'])
+
+    def test_pre_alarm_defaults_and_cli_override(self):
+        from raspberry_pi.src import config
+        parser = argparse.ArgumentParser()
+        add_alert_arguments(parser)
+        replay_opts = make_alert_options(parser.parse_args([]), parser, live=False)
+        self.assertEqual(replay_opts['pre_alarm_sec'], 0.0)
+        with patch.dict('os.environ', {'SIM_PHONE': '+84123456789'}):
+            live_opts = make_alert_options(parser.parse_args([]), parser, live=True)
+            zero_opts = make_alert_options(parser.parse_args(['--pre-alarm', '0']), parser, live=True)
+            custom_opts = make_alert_options(parser.parse_args(['--pre-alarm', '15']), parser, live=True)
+        self.assertEqual(live_opts['pre_alarm_sec'], config.PRE_ALARM_SECONDS)
+        self.assertEqual(zero_opts['pre_alarm_sec'], 0.0)
+        self.assertEqual(custom_opts['pre_alarm_sec'], 15.0)
 
     def test_policy_and_model_paths_survive_package_move(self):
         from raspberry_pi.src.sensor.sources import PI_ROOT, RECORDINGS

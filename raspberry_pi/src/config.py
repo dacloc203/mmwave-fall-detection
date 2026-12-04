@@ -84,6 +84,10 @@ FALL_THRESHOLD = 0.6
 CONFIRM_WINDOWS = 3   # 2026-11-29: 2 -> 3 (báo nhầm khi đi ra khỏi vùng quét, xem CLAUDE.md)
 COOLDOWN_SECONDS = 3.0
 WATCHDOG_SECONDS = 10.0  # Không có kết quả model quá lâu -> báo radar mất tín hiệu.
+# Cảnh báo 2 giai đoạn (pre-alarm / grace period): bật còi tại chỗ trước, chờ tối đa
+# PRE_ALARM_SECONDS giây rồi mới gửi MQTT/FCM/SIM. Nhấn nút tắt BCM16 (hoặc phím s)
+# trong thời gian chờ sẽ hủy cục bộ (không báo lên app). Đặt 0.0 để gửi mạng ngay.
+PRE_ALARM_SECONDS = 10.0
 
 
 # ---- Ghi lại phiên quét radar (main process + core 0) ----

@@ -1,6 +1,6 @@
 # Radar Fall Detection
 
-Hệ thống phát hiện té ngã sử dụng cảm biến radar sóng milimet **Acconeer XM125 (A121, 60.5 GHz)**, trích xuất spectrogram micro-Doppler để phân loại trạng thái `fall` / `non-fall` bằng mô hình **MobileNetV2**, triển khai suy luận thời gian thực trên **Raspberry Pi** và gửi cảnh báo tới ứng dụng di động **React Native** qua MQTT/FCM.
+Hệ thống phát hiện té ngã sử dụng module radar sóng milimet **Acconeer XM125 (cảm biến A121, 60.5 GHz)**, trích xuất tín hiệu I/Q thô (Sparse IQ), xử lý tín hiệu thành dạng spectrogram micro-Doppler để phân loại trạng thái `fall` / `non-fall` bằng mô hình **MobileNetV2**, triển khai suy luận thời gian thực trên **Raspberry Pi** và gửi cảnh báo tới ứng dụng di động **React Native** qua MQTT/FCM.
 
 ## Mục lục
 

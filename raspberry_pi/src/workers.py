@@ -61,6 +61,8 @@ def describe_alert_options(options):
         parts.append(detail)
     else:
         parts.append("SIM/Wi-Fi: TẮT")
+    if options.get('pre_alarm_sec', 0.0) > 0:
+        parts.append(f"pre-alarm {options['pre_alarm_sec']:g}s")
     return "; ".join(parts)
 
 
@@ -189,7 +191,8 @@ def make_alert_manager(options=None, *, watchdog_sec=10., allow_simulated_falls=
                              ack_timeout=options.get('ack_timeout', 10.))
               if options.get('mqtt') or options.get('sim') else ConsoleUplink())
     return AlertManager(actuators, uplink, watchdog_sec, warmup_sec=WINDOW_SIZE / FRAME_RATE,
-                        allow_simulated_falls=allow_simulated_falls)
+                        allow_simulated_falls=allow_simulated_falls,
+                        pre_alarm_sec=options.get('pre_alarm_sec', 0.0))
 
 
 def alert_worker(result_q, report_q, core=None, watchdog_sec=None, options=None, stop_event=None, control_q=None):

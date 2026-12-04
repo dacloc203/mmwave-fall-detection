@@ -44,11 +44,17 @@ class ConsoleActuators:
 
     def handle(self, event):
         if event['type'] == 'fall':
-            print(f"[actuator] FALL t={event['time_sec']:.1f}s P={event['prob']:.3f}", flush=True)
+            if event.get('pre_alarm_sec'):
+                print(f"[actuator] PRE-ALARM ({event['pre_alarm_sec']:g}s) FALL t={event['time_sec']:.1f}s P={event['prob']:.3f}", flush=True)
+            else:
+                print(f"[actuator] FALL t={event['time_sec']:.1f}s P={event['prob']:.3f}", flush=True)
         elif event['type'] == 'sensor_fault':
             print(f"[actuator] SENSOR FAULT > {event['silent_sec']:g}s", flush=True)
         elif event['type'] == 'silence':
-            print('[actuator] alarm silenced', flush=True)
+            if event.get('pre_alarm_cancelled'):
+                print('[actuator] pre-alarm cancelled locally (no app/SIM alert)', flush=True)
+            else:
+                print('[actuator] alarm silenced', flush=True)
         elif event['type'] == 'sim_power':
             print(f"[actuator] PWR_EN_SIM -> {'HIGH' if event['on'] else 'LOW'} (console, không ghi GPIO)", flush=True)
 

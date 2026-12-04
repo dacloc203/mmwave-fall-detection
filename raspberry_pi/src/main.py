@@ -24,6 +24,7 @@ import argparse
 from datetime import datetime
 import functools
 import logging
+import math
 import multiprocessing as mp
 import queue
 import signal
@@ -178,6 +179,8 @@ def add_alert_arguments(parser):
     parser.add_argument('--heartbeat-sec', type=float, default=config.HEARTBEAT_SECONDS, help='heartbeat (>= 1s)')
     parser.add_argument('--mqtt-ack-timeout', type=float, default=config.MQTT_ACK_TIMEOUT,
                         help='giây chờ PUBACK của bản tin ngã trước khi log cảnh báo')
+    parser.add_argument('--pre-alarm', type=float, default=None,
+                        help='giây đếm ngược tại chỗ trước khi gửi MQTT/SIM (chạy thật: config.PRE_ALARM_SECONDS; phát lại: 0)')
 
 
 def make_alert_options(args, parser, live=False):
@@ -198,9 +201,14 @@ def make_alert_options(args, parser, live=False):
         parser.error('MQTT port must be 1..65535')
     if not (1 <= args.heartbeat_sec < float('inf')) or not (0 < args.mqtt_ack_timeout <= 180):
         parser.error('heartbeat must be finite and >= 1s; MQTT ack timeout must be 0..180s (exclusive of zero)')
+    pre_alarm_arg = getattr(args, 'pre_alarm', None)
+    if pre_alarm_arg is not None and (not math.isfinite(pre_alarm_arg) or pre_alarm_arg < 0):
+        parser.error('pre-alarm must be finite and >= 0')
+    pre_alarm_sec = (config.PRE_ALARM_SECONDS if live else 0.0) if pre_alarm_arg is None else float(pre_alarm_arg)
     return dict(gpio=gpio, leds=args.leds, active_low=args.active_low,
                 mqtt=args.mqtt or full, sim=full, broker=args.broker, mqtt_port=args.mqtt_port,
-                device_id=args.device_id, heartbeat_sec=args.heartbeat_sec, ack_timeout=args.mqtt_ack_timeout)
+                device_id=args.device_id, heartbeat_sec=args.heartbeat_sec, ack_timeout=args.mqtt_ack_timeout,
+                pre_alarm_sec=pre_alarm_sec)
 
 
 def run_simulation(options, keyboard_enabled):

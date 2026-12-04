@@ -48,7 +48,7 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 - `SIMULATION_MODE = False` → radar + model thật; phím `f`/`w` bị khóa, `q`/`s`/`r` dùng được (cần `--keyboard`). `True` → chỉ core 2, ngã bằng `f`, relay/MQTT/SIM vẫn THẬT.
 - `SIM_MODE = "internet"`, `SIM_ALERT_ENABLED = False`; `DEVICE_ID` mặc định `pi-01`; broker `15.134.228.181:1883` (env `MQTT_HOST`).
 - GPIO BCM: `RELAY_PIN=24`, `BUTTON_PIN=16`, `PWR_EN_SIM=23`, LED chưa nối (`None`).
-- `RADAR_PORT=/dev/ttyUSB0`, `MODEL_PATH="models/mobilenet_v2_radar_live_v3.pt"` (từ 2026-12-04; giữ `mobilenet_v2_radar_live_v2.pt`, `mobilenet_v2_radar_live.pt` và `mobilenet_v2_radar.pt` làm backup), `FALL_THRESHOLD=0.6`, `CONFIRM_WINDOWS=3`, `COOLDOWN_SECONDS=3.0`.
+- `RADAR_PORT=/dev/ttyUSB0`, `MODEL_PATH="models/mobilenet_v2_radar_live_v3.pt"` (từ 2026-12-04; giữ `mobilenet_v2_radar_live_v2.pt`, `mobilenet_v2_radar_live.pt` và `mobilenet_v2_radar.pt` làm backup), `FALL_THRESHOLD=0.6`, `CONFIRM_WINDOWS=3`, `COOLDOWN_SECONDS=3.0`, `PRE_ALARM_SECONDS=10.0`.
 - `HEARTBEAT_SECONDS=5`, `MQTT_ACK_TIMEOUT=10` (chỉ log, không tự SMS), `RECORD_ENABLED=True`, `RADAR_RETRY_SECONDS=5` (mất radar: thử lại mãi).
 
 ## Quy ước quan trọng
@@ -64,6 +64,18 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 ---
 
 ## Nhật ký các cuộc trò chuyện
+
+### 2026-12-04 — Thêm cảnh báo 2 giai đoạn `PRE_ALARM_SECONDS = 10.0 s` (hủy cục bộ không báo lên app)
+
+**Yêu cầu:** Bổ sung đếm ngược pre-alarm `10 s` khi phát hiện ngã (giữ nguyên kiểu còi): bật còi tại chỗ ngay, nếu nhấn nút tắt `BCM16` (hoặc phím `s`) trong `10 s` thì hủy cục bộ không gửi MQTT/FCM/SIM; hết `10 s` mới báo lên app/SIM.
+**Thay đổi:**
+- `raspberry_pi/src/config.py`: thêm `PRE_ALARM_SECONDS = 10.0`.
+- `raspberry_pi/src/alert/manager.py`: `AlertManager` thêm `pre_alarm_sec`, `_trigger_fall()`, `_flush_pending_fall()`, `_net_state()`; hủy trong pre-alarm chỉ tắt còi tại `_act_q`, không phát `fall`/`silence`/`device/alert_ack` sang `_net_q`.
+- `raspberry_pi/src/alert/gpio.py`, `src/workers.py`, `src/main.py`: log rõ pre-alarm trên `ConsoleActuators`, thêm cờ `--pre-alarm` (chạy thật/mô phỏng dùng `config.PRE_ALARM_SECONDS`, phát lại mặc định `0.0`).
+- `raspberry_pi/tests/test_runtime.py`: thêm 4 test (`test_pre_alarm_cancelled_locally_never_notifies_network`, `test_pre_alarm_escalates_to_network_after_timeout`, `test_pre_alarm_power_off_cancels_before_network`, `test_pre_alarm_defaults_and_cli_override`).
+- `raspberry_pi/README.md`, `raspberry_pi/CLAUDE.md`: cập nhật cấu hình cố định và tài liệu vận hành.
+**Kiểm tra:** Chạy 6 file unit test (`test_runtime`, `test_iot_core2`, `test_delivery`, `test_export_windows`, `test_hardware_check`, `test_sim`): **90/91 đạt** (tất cả 4 test pre-alarm đạt; 1 lỗi có sẵn tại `test_policy_and_model_paths_survive_package_move` do `models/mobilenet_v2_radar_final.policy.json` đã bị xóa trong working tree trước đó). Chưa thử trên phần cứng Raspberry Pi/radar thật.
+**Còn dở:** Chờ kiểm thử trực tiếp nút BCM16/còi và app trên Pi thật với `PRE_ALARM_SECONDS=10.0`; chưa commit/push.
 
 ### 2026-12-04 — Chuẩn hóa hệ thống README liên kết cho GitHub (`README.md`, `ai/`, `raspberry_pi/`, `mobile_app/`)
 

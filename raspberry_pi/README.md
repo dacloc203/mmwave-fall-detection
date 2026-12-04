@@ -66,7 +66,7 @@ raspberry_pi/
 - **Phân bổ CPU và luồng:** Gán Core 0, Core 1, Core 2 là CPU affinity trên Linux (không chiếm độc quyền CPU hệ điều hành). Core 2 tách hai luồng chính là `actuator` (`gpio.py`) và `network` (`network.py`); các tác vụ Paho socket, Wi-Fi monitor, PPP worker và SIM worker chạy trên luồng riêng để lệnh hệ thống hoặc lệnh AT không chặn MQTT.
 - **Ranh giới tài nguyên:** Chỉ thread actuator tạo và điều khiển chân GPIO (kể cả `PWR_EN_SIM`; thread network chỉ gửi yêu cầu bật/tắt). Chỉ `AlertManager` thay đổi trạng thái hệ thống và cảnh báo. Khi dừng chương trình, còi tắt ngay lập tức, thread network dừng PPP/SMS trước rồi thread actuator mới hạ `PWR_EN_SIM`.
 - **Suy luận thời gian thực:** Radar lấy frame ở tần số `10 Hz`; Core 1 gom cửa sổ `6.4 s` (64 frame) và chạy MobileNetV2 mỗi `0.5 s` (bước trượt 5 frame). Hàm DSP trong [src/sensor/dsp.py](src/sensor/dsp.py) và [src/model/spectrogram.py](src/model/spectrogram.py) phải khớp hoàn toàn với [ai/src/signal_processing.py](../ai/src/signal_processing.py).
-- **Chính sách cảnh báo hiện tại:** Cấu hình mặc định sử dụng model `models/mobilenet_v2_radar_live_v3.pt` kết hợp [models/mobilenet_v2_radar_live_v3.policy.json](models/mobilenet_v2_radar_live_v3.policy.json) với `FALL_THRESHOLD = 0.6`, `CONFIRM_WINDOWS = 3` (tăng từ 2 lên 3 để giảm báo nhầm khi đi ra khỏi vùng quét), `COOLDOWN_SECONDS = 3.0` và `WATCHDOG_SECONDS = 10.0`. Chỉ có một model phát hiện duy nhất trong runtime.
+- **Chính sách cảnh báo hiện tại:** Cấu hình mặc định sử dụng model `models/mobilenet_v2_radar_live_v3.pt` kết hợp [models/mobilenet_v2_radar_live_v3.policy.json](models/mobilenet_v2_radar_live_v3.policy.json) với `FALL_THRESHOLD = 0.6`, `CONFIRM_WINDOWS = 3` (tăng từ 2 lên 3 để giảm báo nhầm khi đi ra khỏi vùng quét), `COOLDOWN_SECONDS = 3.0`, `WATCHDOG_SECONDS = 10.0` và thời gian chờ cục bộ `PRE_ALARM_SECONDS = 10.0`. Chỉ có một model phát hiện duy nhất trong runtime.
 
 Lưu ý: mã nguồn đối chiếu cũ `code_IOT/` đã được chuyển hoàn toàn vào `src/` và đưa vào `.gitignore`, không còn sử dụng khi chạy hệ thống.
 
@@ -74,7 +74,7 @@ Lưu ý: mã nguồn đối chiếu cũ `code_IOT/` đã được chuyển hoàn
 
 ### Cơ chế cảnh báo và hàng đợi giao tin
 
-- Khi thỏa điều kiện cảnh báo (`EventAlarm`), tín hiệu được chuyển đồng thời tới luồng GPIO (bật còi relay) và luồng mạng. Hoạt động của còi tại chỗ độc lập với trạng thái kết nối broker hoặc modem SIM.
+- Khi thỏa điều kiện cảnh báo (`EventAlarm`), hệ thống chạy quy trình hai giai đoạn theo `PRE_ALARM_SECONDS` (mặc định `10.0 s` khi chạy thực tế/mô phỏng; `0.0 s` khi phát lại bản ghi, có thể ghi đè qua `--pre-alarm`): còi relay được bật tại chỗ ngay lập tức; nếu người dùng nhấn nút `BCM16` (hoặc phím `s`) trong thời gian chờ thì cảnh báo bị hủy cục bộ và không gửi qua MQTT/FCM/SIM. Hết thời gian chờ mà chưa hủy, sự kiện mới được chuyển sang luồng mạng (`_net_q`). Hoạt động của còi tại chỗ độc lập với trạng thái kết nối broker hoặc modem SIM.
 - Bản tin `radar/fall_alert` gửi với QoS 1, không retain. Hệ thống chỉ đánh dấu broker đã nhận khi nhận được `PUBACK`, không coi giá trị trả về của `publish()` là đã giao thành công.
 - Paho tự động truyền lại QoS 1 sau khi kết nối lại; không phát thêm bản tin mới khi bản tin cũ đang chờ `PUBACK`. Hàng đợi sự kiện chứa tối đa 32 bản tin với TTL 180 s trong RAM (mất khi khởi động lại).
 - Heartbeat phát định kỳ `5.0 s` (`HEARTBEAT_SECONDS`) mang theo boot ID, số thứ tự, uptime, trạng thái radar/model, tuổi kết quả CNN gần nhất, trạng thái hàng đợi và thông tin SIM/route (`wifi` hoặc `sim`). Ứng dụng di động dựa vào heartbeat này để đánh dấu thiết bị mất kết nối sau 15 s.
@@ -132,6 +132,7 @@ Chỉnh sửa trực tiếp tại [src/config.py](src/config.py) hoặc ghi đè
 | `RADAR_PORT` / `--port` | `"/dev/ttyUSB0"` | Cổng UART riêng cho XM125, không trùng `/dev/serial0` của SIM |
 | `SIM_PHONE` | `""` | Số điện thoại định dạng quốc tế (ví dụ `+84912345678`) |
 | `SIM_BAUD` | `115200` | Tốc độ baud UART modem SIM |
+| `PRE_ALARM_SECONDS` / `--pre-alarm` | `10.0` | Thời gian chờ (giây) bật còi tại chỗ trước khi gửi MQTT/FCM/SIM (`0.0` khi phát lại) |
 
 ### Các lệnh vận hành chính
 
