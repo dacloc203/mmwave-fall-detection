@@ -1,6 +1,5 @@
 """
-Điểm vào duy nhất của runtime trên Pi (thay code_IOT/main.py). Cấu hình ở src/config.py.
-
+Cấu hình ở src/config.py.
   core 0  sensor/    radar XM125 -> cột Doppler           (workers.sensor_worker)
   core 1  model/     cửa sổ 6.4 s -> MobileNetV2 -> P(fall) (workers.inference_worker)
   core 2  alert/     luật báo ngã + thread actuator (GPIO) + thread network (MQTT/Wi-Fi/SIM)
@@ -22,10 +21,8 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 import argparse
-import csv
 from datetime import datetime
 import functools
-import json
 import logging
 import multiprocessing as mp
 import queue
@@ -33,8 +30,6 @@ import signal
 import threading
 import time
 from pathlib import Path
-
-import numpy as np
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -45,52 +40,13 @@ from .alert.manager import FallAlarm, NETWORK_STOP_SEC
 from .alert.alarm_rules import AlarmConfig
 from .sensor.dsp import FRAME_RATE
 from .model.spectrogram import STRIDE, WINDOW_SIZE, OnlineSpectrogram
-from .sensor.sources import PI_ROOT, FileSource, Recorder, resolve_h5
+from .sensor.sources import PI_ROOT, FileSource, Recorder, resolve_h5, save_recording
 from .model.runtime_policy import load_runtime_policy, validate_policy_timing, resolve_runtime_settings
 
 FINAL_CKPT = PI_ROOT / "models" / "mobilenet_v2_radar_final.pt"   # bắt buộc đi kèm .policy.json
 DEFAULT_CKPT = Path(config.MODEL_PATH) if Path(config.MODEL_PATH).is_absolute() else PI_ROOT / config.MODEL_PATH
 SENSOR_QUEUE_SIZE = 100   # tự chọn: 10 s cột Doppler (10 Hz) để chịu được lúc model nạp hoặc suy luận chậm
 ALERT_JOIN_SEC = NETWORK_STOP_SEC + 25   # core 2 dừng PPP/SIM trước khi hạ PWR_EN_SIM
-
-
-def save_plot(npy_path, png_path, threshold, checkpoint):
-    """Vẽ <tên>.png cho bản ghi; matplotlib là tùy chọn (thiếu thì bỏ qua, bản ghi vẫn đủ .npy/.csv)."""
-    if not npy_path.exists():
-        return
-    try:
-        if threshold is None:
-            import torch
-            threshold = torch.load(checkpoint, map_location="cpu", weights_only=False).get("threshold", 0.5)
-        from .tools.plot_recording import plot_recording
-        plot_recording(npy_path, png_path, threshold)
-    except ImportError as exc:
-        print(f"[plot] bỏ qua vẽ hình ({exc}); vẽ sau bằng: python -m src.tools.plot_recording {npy_path.stem}", flush=True)
-
-
-def save_recording(folder, name, rows, started, threshold, checkpoint, info):
-    """Ghi <tên>.csv (P(fall) từng cửa sổ), <tên>.json (tóm tắt phiên), <tên>.png.
-    <tên>.npy (frame I/Q thô) do Recorder ghi trong process core 0 khi radar đóng."""
-    npy_path = folder / f"{name}.npy"
-    if not npy_path.exists() and not rows:
-        if not any(folder.iterdir()):
-            folder.rmdir()
-        print(f"[record] không nhận được frame radar nào; không tạo bản ghi {name}", flush=True)
-        return
-    with open(folder / f"{name}.csv", "w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        writer.writerow(["window", "end_sec", "prob", "fired", "ms_img", "ms_model"])
-        writer.writerows(rows)
-    frames = int(np.load(npy_path, mmap_mode="r").shape[0]) if npy_path.exists() else 0
-    meta = dict(info, name=name, started=started.isoformat(timespec="seconds"),
-                ended=datetime.now().isoformat(timespec="seconds"), frames=frames,
-                duration_sec=round(frames / FRAME_RATE, 1), windows=len(rows), fall_threshold=threshold,
-                alarms=[dict(end_sec=round(r[1], 2), prob=round(r[2], 4)) for r in rows if r[3]])
-    with open(folder / f"{name}.json", "w", encoding="utf-8") as f:
-        json.dump(meta, f, ensure_ascii=False, indent=2)
-    print(f"[record] {frames} frame ({meta['duration_sec']} s), {len(rows)} cửa sổ, "
-          f"{len(meta['alarms'])} lần báo ngã -> {folder}", flush=True)
-    save_plot(npy_path, folder / f"{name}.png", threshold, checkpoint)
 
 
 def print_row(row):
