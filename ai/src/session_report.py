@@ -37,8 +37,8 @@ import matplotlib.pyplot as plt
 
 from signal_processing import (load_iq_frames, remove_dc, fft_per_frame, velocity_axis,
                                N_FFT, FRAME_RATE, WINDOW_SIZE, STRIDE)
-from event_windows import (power_burst_curve, detection_curve, select_event_windows, pre_cue_ratio,
-                           DC_HALF_WIDTH, PRE_CUE_IGNORE_SEC, PRE_CUE_RATIO_WARN)
+from pbc import (power_burst_curve, detection_curve, select_event_windows, pre_cue_ratio,
+                 DC_HALF_WIDTH, PRE_CUE_IGNORE_SEC, PRE_CUE_RATIO_WARN)
 from recording_policy import is_long_nonfall, trial_duration_sec, trial_stride_frames
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent

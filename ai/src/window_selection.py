@@ -60,7 +60,7 @@ import matplotlib.pyplot as plt
 
 from signal_processing import FRAME_RATE, WINDOW_SIZE, velocity_axis
 from image_preprocessing import WINDOWS_FILENAME, WINDOW_FIELDS as BASE_FIELDS
-from event_windows import (
+from pbc import (
     CUE_SEARCH_SEC, FALL_WINDOW_LIMITS, MAX_FALL_WINDOWS, PRE_CUE_IGNORE_SEC, PRE_CUE_RATIO_WARN,
     detection_curve, limit_fall_windows, power_burst_curve, pre_cue_ratio, select_event_windows,
 )
