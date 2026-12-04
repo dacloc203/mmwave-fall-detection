@@ -48,7 +48,7 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 - `SIMULATION_MODE = False` → radar + model thật; phím `f`/`w` bị khóa, `q`/`s`/`r` dùng được (cần `--keyboard`). `True` → chỉ core 2, ngã bằng `f`, relay/MQTT/SIM vẫn THẬT.
 - `SIM_MODE = "internet"`, `SIM_ALERT_ENABLED = False`; `DEVICE_ID` mặc định `pi-01`; broker `15.134.228.181:1883` (env `MQTT_HOST`).
 - GPIO BCM: `RELAY_PIN=24`, `BUTTON_PIN=16`, `PWR_EN_SIM=23`, LED chưa nối (`None`).
-- `RADAR_PORT=/dev/ttyUSB0`, `MODEL_PATH="models/mobilenet_v2_radar_live.pt"` (từ 2026-12-02; model cũ `mobilenet_v2_radar.pt` giữ làm backup), `FALL_THRESHOLD=0.55`, `CONFIRM_WINDOWS=3` (đổi từ 2 ngày 2026-11-29), `COOLDOWN_SECONDS=0`.
+- `RADAR_PORT=/dev/ttyUSB0`, `MODEL_PATH="models/mobilenet_v2_radar_live_v3.pt"` (từ 2026-12-04; giữ `mobilenet_v2_radar_live_v2.pt`, `mobilenet_v2_radar_live.pt` và `mobilenet_v2_radar.pt` làm backup), `FALL_THRESHOLD=0.6`, `CONFIRM_WINDOWS=3`, `COOLDOWN_SECONDS=3.0`.
 - `HEARTBEAT_SECONDS=5`, `MQTT_ACK_TIMEOUT=10` (chỉ log, không tự SMS), `RECORD_ENABLED=True`, `RADAR_RETRY_SECONDS=5` (mất radar: thử lại mãi).
 
 ## Quy ước quan trọng
@@ -64,6 +64,119 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 ---
 
 ## Nhật ký các cuộc trò chuyện
+
+### 2026-12-04 — Chuẩn hóa hệ thống README liên kết cho GitHub (`README.md`, `ai/`, `raspberry_pi/`, `mobile_app/`)
+
+**Yêu cầu:** Trình bày lại các file `README.md` theo văn phong kỹ thuật, khách quan, dễ hiểu, không cảm thán; `README.md` gốc có mục lục tổng quan và liên kết hai chiều tới `README.md` riêng của `ai/`, `raspberry_pi/` và `mobile_app/`.
+**Thay đổi:**
+- `README.md` (gốc): viết lại tổng quan hệ thống, bảng thông số radar/DSP/model, sơ đồ `mermaid`, mục lục, bảng liên kết 3 phân hệ, cấu trúc thư mục, lệnh kiểm thử và quy ước Git/giới hạn hiện tại.
+- `ai/README.md` (mới) & `mobile_app/README.md` (mới): bổ sung thanh điều hướng, mục lục, cấu trúc mã nguồn, hướng dẫn cài đặt/chạy/đóng gói APK và liên kết tài liệu chi tiết trong `FallDetectApp/docs/`.
+- `raspberry_pi/README.md` & `mobile_app/FallDetectApp/README.md`: cập nhật theo cấu hình thực tế mới nhất (`mobilenet_v2_radar_live_v3.pt`, `0.6 / K=3 / 3.0 s`, `npm test`), bổ sung mục lục và thanh điều hướng.
+**Kiểm tra:** Chạy script Python `check_readmes.py` kiểm tra toàn bộ 5 file README: **đạt 100%** (56 liên kết tương đối hợp lệ và không bị `.gitignore`, 22 anchor mục lục khớp slug GitHub, 0 dấu `!` hoặc emoji trong văn xuôi). Chưa thử trên phần cứng Raspberry Pi/radar thật.
+**Còn dở:** Chờ người dùng rà soát và `git commit`/`git push` lên GitHub; chờ nghiệm thu thực địa `v3` trên Pi/XM125 thật.
+
+### 2026-12-04 — Chốt cấu hình `mobilenet_v2_radar_live_v3.pt` (`0.6 / K=3 / cd=3.0`) vào Pi & đánh giá kết quả `model_eval.ipynb`
+
+**Yêu cầu:** Chốt bộ tham số `0.6 / K=3 / cooldown=3.0 s` cho `mobilenet_v2_radar_live_v3.pt` vào `src/config.py` và `.policy.json`; giải thích cơ sở khoa học chọn `stride = 0.5 s`; đọc và nhận xét kết quả vừa `Run All` ở `ai/notebooks/model_eval.ipynb`.
+**Thay đổi:**
+- `raspberry_pi/models/mobilenet_v2_radar_live_v3.policy.json`: cập nhật `threshold=0.6`, `consecutive=3`, `cooldown_sec=3.0`, `objective="balanced_accuracy_k3_plateau"`, cùng `selection_metrics` trên 136 trial `val` (`BA=0.9282`, `event_recall=0.9041` (`66/73`), `nonfall_alarm_trials=3`, `false_alarms=3`, `median_latency_sec=2.4`).
+- `raspberry_pi/src/config.py`: trỏ `MODEL_PATH = "models/mobilenet_v2_radar_live_v3.pt"`, `FALL_THRESHOLD = 0.6`, `CONFIRM_WINDOWS = 3`, `COOLDOWN_SECONDS = 3.0`.
+- `raspberry_pi/CLAUDE.md`: cập nhật mục cố định `## Cấu hình hiện tại` và thêm nhật ký phiên.
+**Kiểm tra:**
+- `resolve_runtime_settings` cho `mobilenet_v2_radar_live_v3.pt` (`stride_frames=5, window_frames=64, frame_rate_hz=10.0`): đạt — trả đúng `{'threshold': 0.6, 'consecutive': 3, 'cooldown_sec': 3.0}`.
+- Unit test 6 file không dùng loopback socket (`test_runtime.py`: 29/29; `test_delivery`, `test_export_windows`, `test_hardware_check`, `test_iot_core2`, `test_sim`: 58/58): **87/87 đạt**.
+- Kiểm tra toàn bộ output đã `Run All` trong `ai/notebooks/model_eval.ipynb`: 6/6 code cell chạy sạch không lỗi, đủ bảng + 4 hình PNG lưu inline. Chưa thử `v3` trên phần cứng Raspberry Pi/radar XM125 thật.
+**Còn dở:** Chờ test thực tế `v3` (`0.6 / K=3 / 3.0`) trên Raspberry Pi + radar XM125 thật; chưa commit/push.
+
+### 2026-12-04 — Tinh gọn `ai/notebooks/model_eval.ipynb` (13 cell, 5 chỉ số cốt lõi, Confusion Matrix `seed 1`)
+
+**Yêu cầu:** Tinh gọn `ai/notebooks/model_eval.ipynb` cho súc tích, dễ hiểu, bớt ngộp số liệu, tham khảo chuẩn trình bày các bài báo radar fall detection 2021–2025 và vẽ Confusion Matrix trên 1 seed để số đếm nguyên.
+**Thay đổi:**
+- `ai/notebooks/model_eval.ipynb`: rút gọn từ 17 cell xuống **13 cell** (7 markdown ngắn + 6 code cell); bỏ Brier/ECE/Reliability/MCC/Cluster Bootstrap/bảng đối chiếu ngưỡng `val` và không đọc lại 21 file `.pt`; giữ 5 chỉ số chuẩn bài báo (**Accuracy, Sensitivity, Specificity, Precision/F1, ROC-AUC/AP**), gom gọn 2 bảng chính (Ablation + LOSO vs CV), vẽ ROC/PR ± 1 SD theo 7 người, Confusion Matrix trên **`seed 1`** (số nguyên: `TN=2139, FP=63, FN=134, TP=866`), và biểu đồ lỗi theo `activity_type`.
+**Kiểm tra:**
+- Chạy kiểm chứng in-process toàn bộ 6 code cell (`nbformat 4.5`, 13 cell): **đạt trong 25,43 s, 0 cảnh báo**; đủ `3 202` cửa sổ (`31,2%` ngã) / `679` trial / `7` người; Ablation LOSO `radar_specaug` vs `baseline` cải thiện 7/7 người (`p = 0,0156`) trên Accuracy/Specificity/F1/ROC-AUC và 6/7 người (`p = 0,0312`) trên Sensitivity; chưa test trên phần cứng Pi/radar thật.
+**Còn dở:** Người dùng mở `ai/notebooks/model_eval.ipynb` bấm **Run All** để lưu bảng và hình vẽ vào file `.ipynb`; chưa commit/push.
+
+### 2026-12-03 — Tái cấu trúc `ai/notebooks/model_eval.ipynb` theo chuẩn khoa học / KLTN
+
+**Yêu cầu:** Sắp xếp lại trình tự đánh giá trong `ai/notebooks/model_eval.ipynb` cho đúng cơ sở khoa học, viết giải thích dạng gạch đầu dòng dễ đọc (nêu rõ từng cell tính gì, phản ánh điều gì và cách dùng trong báo cáo KLTN).
+**Thay đổi:**
+- `ai/notebooks/model_eval.ipynb`: viết lại thành 17 cell (9 markdown gạch đầu dòng + 8 code cell), bỏ mô tả cũ về replay `0,5 s` và chuẩn hóa mạch đánh giá 8 mục: (1) Thống kê dữ liệu; (2) Loss hội tụ/overfit; (3) Bảng Ablation `baseline` vs `radar_specaug` (Macro 7 người, tính TB 3 seed mỗi người trước, kèm số người cải thiện `/7` + Wilcoxon); (4) So sánh giao thức `LOSO` vs `CV` (Macro + Pooled + Cluster Bootstrap 95% CI 2 000 lần theo `trial_id`); (5) ROC-AUC, Average Precision (`average_precision_score`), Brier/ECE & Reliability Diagram; (6) Chi tiết 7 người tại ngưỡng cố định `0,5` (`argmax` của `CrossEntropyLoss` không trọng số), Confusion Matrix (%) và đối chiếu độ bất ổn ngưỡng `val` (`0,113–0,742`, `std = 0,1806`); (7) Phân tích lỗi theo `activity_type` kèm số trial; (8) Thảo luận giới hạn/KLTN.
+**Kiểm tra:**
+- Chạy kiểm chứng in-process toàn bộ 8 code cell (`nbformat 4.5`, 17 cell): **đạt trong 16,55 s, 0 cảnh báo**; đủ 3 202 cửa sổ `selected = 1` / 679 trial / 7 người; Macro LOSO `radar_specaug` (`0,5`) đạt `F1 = 0,8890 ± 0,0571`, `ROC-AUC = 0,9771 ± 0,0204`, `AP = 0,9607 ± 0,0287`; Ablation cải thiện 7/7 người (`p = 0,0156`) trên F1, ROC-AUC, AP, Specificity, Brier, ECE và 6/7 người (`p = 0,0312`) trên Recall; chưa test trên phần cứng Pi/radar thật.
+**Còn dở:** Người dùng mở `ai/notebooks/model_eval.ipynb` chạy **Run All** (~17 s) để lưu kết quả bảng và hình vẽ inline vào file `.ipynb`; chưa commit/push.
+
+### 2026-12-03 — Đánh giá `mobilenet_v2_radar_live_v3.pt` (`val` p1–p7, 5 bản `test` & phòng trống)
+
+**Yêu cầu:** Phân tích model final mới train `mobilenet_v2_radar_live_v3.pt` (`best_epoch=8`, `live_weight=2.0`, train từ `processed_live_v3`).
+**Thay đổi:**
+- Tạo `models/mobilenet_v2_radar_live_v3.policy.json` gắn `checkpoint_sha256` của `mobilenet_v2_radar_live_v3.pt` (`threshold=0.3`, `consecutive=2`, `cooldown_sec=5.0` chọn theo `balanced_accuracy` trên `val` p1–p7). Chưa đổi `src/config.py`.
+**Kiểm tra:**
+- `val` p1–p7 (`136` trial, stride `0.5 s`): policy tự chọn `0.3 / K=2 / cd=5.0` đạt `BA=0.9329`, `69/73` fall (`0.9452`), `5/63` nonfall báo nhầm (`6` FA, thấp hơn `v2` đạt `BA=0.9658`, `0/63` FA).
+- Replay 5 bản ghi tập `test` (`14-32-51`, `16-56-37`, `17-12-14`, `17-19-58`, `17-42-56_kote`):
+  - Dưới policy `val` (`0.3 / K=2 / cd=5.0`, quá lỏng): bắt **`3/3`** ngã nhưng **`5` báo nhầm** (`17-19-58` ×1, `17-42-56_kote` ×4).
+  - Dưới luật `K=3` (`0.7 / K=3 / cd=3.0` hoặc `0.55 / K=3 / cd=3.0`): bắt **`3/3` ngã** (lấy lại được ngã #1 `14-32-51` lúc `55.4 s` với 4 cửa sổ liên tiếp `0.79–0.98`; ngã #2 `144.9 s`; `17-12-14` `44.4 s`) và chỉ còn **`3` báo nhầm** (diệt được FA#2 `76.9 s` của `17-42-56_kote`, còn `17-19-58` ×1 và `17-42-56_kote` ×2; `16-56-37` 0 nhầm `P_max=0.301`) — tốt nhất trong các bản (`old`: `3/3, 5 FA`; `v1`/`v2`: `2/3, 4 FA`).
+- Phòng trống `22-06-26` (0–840 s, 834 cửa sổ): sạch hoàn toàn `0` báo nhầm (`P_max=0.1486`, `P_p99=0.0293`, `0` cửa sổ ≥ 0.5).
+**Còn dở:** Chờ người dùng chốt dùng `v3` (với `0.7/K=3/cd=3.0` hay giữ `v2`) trong `src/config.py`, rồi chạy đợt thực nghiệm mới độc lập trên Pi thật; chưa commit/push.
+
+### 2026-12-03 — Sửa `ai/notebooks/model_eval.ipynb` chấm đủ toàn bộ 3.202 cửa sổ
+
+**Yêu cầu:** Sửa Cell 7 & Cell 9 của `ai/notebooks/model_eval.ipynb` để chấm đầy đủ 3.202 cửa sổ `selected == 1` thay vì chỉ 2.728 cửa sổ trùng lưới replay 0.5 s của Pi.
+**Thay đổi:**
+- `ai/notebooks/model_eval.ipynb`: cập nhật Cell 6 (mô tả), Cell 7 và Cell 9 đọc trực tiếp `radar_specaug_s1_stream_probs.csv` + `base` (`pp.load_bundle`) giống Cell 3 thay vì lấy từ `de.run_protocol()` (vốn bỏ 474 window của trial dài `3.2 s` ở `p6, p7` do không chia hết cho 5 frame); xóa output cũ ở Cell 7 & 9 để tránh hiển thị số cũ.
+**Kiểm tra:**
+- Chạy kiểm chứng in-process toàn bộ code cell của `model_eval.ipynb`: đạt — Cell 7 chấm đủ **3.202 cửa sổ** (`p6`: 471 cửa sổ, tỷ lệ ngã `38.43%`; `p7`: 492 cửa sổ, tỷ lệ ngã `32.11%`; gộp OOF **ROC-AUC = 0.9764**, **PR-AUC = 0.9585**); Cell 9 khớp tuyệt đối Cell 3 (`3.202` window, `Acc = 0.9291`, `Prec = 0.8972`, `Rec = 0.8730`, `F1 = 0.8849`).
+- `jupyter nbconvert --execute` treo ZMQ socket trong sandbox Windows nên chưa tự lưu hình PNG mới vào `.ipynb`.
+**Còn dở:** Người dùng mở `ai/notebooks/model_eval.ipynb` bấm Run All (~3 s) để lưu hình ROC/PR và confusion matrix mới; chưa commit/push.
+
+### 2026-12-03 — Chuẩn bị pipeline train `mobilenet_v2_radar_live_v3.pt` (nonfall stride 6.4 s + `--live-weight 2.0`)
+
+**Yêu cầu:** Điều chỉnh pipeline để train model final `v3` theo Kiểu A (`nonfall-stride = 6.4 s` không chồng lấp, `hard-stride = 0.5 s` + `fall-stride = 1.0 s` nhân trọng số loss `2.0×`, giữ nguyên `val` = 20% `p1–p7`) và soạn lệnh `git push` + lệnh train trên PC CUDA.
+**Thay đổi:**
+- `ai/notebooks/scripts/build_live_dataset.py`: thêm cờ `--hard-stride`, `--fall-stride`, `--nonfall-stride` truyền sang `export_windows.py` và lưu `live_strides` vào `dataset.json`.
+- `ai/notebooks/scripts/spectrogram_dataset.py`: thêm tham số tùy chọn `sample_weights` (mặc định `None` giữ nguyên trả 2-tuple `(x, y)` không ảnh hưởng CV/LOSO/notebook).
+- `ai/notebooks/scripts/train_model.py`: thêm `--live-weight` (mặc định `1.0`, chỉ dùng cùng `--final`), `compute_sample_weights()` áp trọng số cho `hard_negative` và `fall` live, hỗ trợ weighted cross-entropy trong `run_epoch()` và lưu `live_weight` vào checkpoint `.pt`.
+- `.gitignore`: đổi `ai/data/processed_live/` → `ai/data/processed_live*/`.
+**Kiểm tra:**
+- `build_live_dataset.py --export --hard-stride 0.5 --fall-stride 1.0 --nonfall-stride 6.4 --out ai/data/processed_live_v3`: đạt — `3.738` cửa sổ (`3.202` gốc p1–p7 + `536` live gồm `30 fall`, `120 hard_negative`, `386 nonfall`, trong đó `22-06-26` = `160 nonfall`).
+- Kiểm chứng `compute_sample_weights` + `SpectrogramDataset` + `run_epoch` trên CPU: đạt (`fit_df = 3.072`, `val_df = 666 / 136 trial` 0 live, đúng `150` mẫu có `w = 2.0`, tỷ lệ hiệu dụng `2.368 / 854 = 2.77 : 1`); `test_export_windows.py` đạt 4/4.
+**Còn dở:** Chờ người dùng push lên GitHub để PC CUDA train `mobilenet_v2_radar_live_v3.pt`, sau đó tìm lại `.policy.json` trên `val` và so sánh với `v2` trên 5 bản ghi + 840 s phòng trống `22-06-26` (chưa thử trên Pi/radar thật).
+
+### 2026-12-02 — Cập nhật `config.py` sang `_live_v2` (`0.7 / 3 / 3.0`) & replay 5 bản ghi tập `test`
+
+**Yêu cầu:** Chỉnh cấu hình đầu ra theo policy mới (`0.7 / K=3 / cooldown=3.0`) và chạy replay trên 5 bản ghi tập `test`.
+**Thay đổi:**
+- `src/config.py`: `MODEL_PATH = "models/mobilenet_v2_radar_live_v2.pt"`, `FALL_THRESHOLD = 0.7`, `CONFIRM_WINDOWS = 3`, `COOLDOWN_SECONDS = 3.0`.
+- `CLAUDE.md`: cập nhật phần cố định cấu hình hiện tại.
+**Kiểm tra:**
+- Replay 5 bản ghi tập `test` (`14-32-51`, `16-56-37`, `17-12-14`, `17-19-58`, `17-42-56_kote`):
+  - `mobilenet_v2_radar.pt` (`0.55/3/0`): bắt `3/3` ngã, **5 báo nhầm** (`16-56-37`, `17-19-58`, `17-42-56_kote` ×3).
+  - `mobilenet_v2_radar_live.pt` (`0.5/3/3` và `0.55/3/0`): bắt `2/3` ngã (sót ngã 1 `14-32-51`), **4 báo nhầm** (`17-19-58`, `17-42-56_kote` ×3).
+  - `mobilenet_v2_radar_live_v2.pt` (`0.7/3/3` và `0.55/3/3`): bắt **`2/3` ngã** (bắt ngã 2 `14-32-51` lúc `144.4 s` và `17-12-14` lúc `43.9 s`; sót ngã 1 `14-32-51` dù `P_max=0.951` do `P` ngắt quãng `0.951 → 0.316 → 0.007 → 0.724 → 0.871 → 0.468`, tối đa 2 cửa sổ liền ≥ 0.7), **4 báo nhầm** (hết sạch báo nhầm `16-56-37` với `P_max=0.079`, vẫn báo nhầm `17-19-58` lúc `36.9 s` và `17-42-56_kote` 3 lần lúc `31.4 / 76.9 / 127.4 s`).
+- `python -m src.main 2026-11-29_17-12-14 --multiprocess`: đạt, nạp đúng policy `{'threshold': 0.7, 'consecutive': 3, 'cooldown_sec': 3.0}`, báo `43.9 s` (`P=0.999`).
+- Unit tests 6 file không dùng mạng (`test_delivery`, `test_export_windows`, `test_hardware_check`, `test_iot_core2`, `test_runtime`, `test_sim`): **87/87** đạt; bỏ qua `test_mqtt_transport.py` (treo khi mở loopback socket trong sandbox).
+**Còn dở:** Chưa thử trên Raspberry Pi/radar XM125 thật; cần kiểm tra nguyên nhân `_live_v2` vẫn sót ngã 1 `14-32-51` và còn báo nhầm mạnh trên `17-19-58`, `17-42-56_kote`; chưa commit/push.
+
+### 2026-12-02 — Tìm bộ quy tắc hậu xử lý cho `mobilenet_v2_radar_live_v2.pt`
+
+**Yêu cầu:** Chạy tìm lại bộ quy tắc hậu xử lý `(threshold, consecutive, cooldown_sec)` cho model final mới `mobilenet_v2_radar_live_v2.pt` (`best_epoch=8`, train từ `ai/data/processed_live/`).
+**Thay đổi:**
+- Tạo `models/mobilenet_v2_radar_live_v2.policy.json` gắn `checkpoint_sha256` của `mobilenet_v2_radar_live_v2.pt` (`threshold=0.7`, `consecutive=3`, `cooldown_sec=3.0`).
+**Kiểm tra:**
+- Chạy inference nhịp Pi (stride 0.5 s) trên toàn bộ **136 trial `val`** của checkpoint (`2.496` cửa sổ; 73 `fall`, 63 `non-fall` từ p1–p7) + dò lưới `DEFAULT_SEARCH` (63 cấu hình, tối ưu `balanced_accuracy`): chọn **`threshold=0.7, consecutive=3, cooldown_sec=3.0`** đạt `balanced_accuracy=0.9658`, `event_recall=0.9315` (`68/73` fall), `nonfall_alarm_rate=0.0` (`0/63` báo nhầm, `0` false alarm), `median_latency_sec=2.4 s`. (Tham khảo `search_trial_f1` chọn `0.6092 / K=2 / cooldown=0.0`, `F1=0.9660`, `71/73` fall, `3/63` báo nhầm).
+- Xác minh `runtime_policy.resolve_runtime_settings` nạp đúng `(0.7, 3, 3.0)` cho `mobilenet_v2_radar_live_v2.pt`; `tests/test_runtime.py` đạt 29/29.
+**Còn dở:** Chưa replay trên 5 bản ghi tập `test` (`14-32-51`, `16-56-37`, `17-12-14`, `17-19-58`, `17-42-56_kote`); chưa trỏ `src/config.py` sang `_live_v2` và chưa thử trên phần cứng Raspberry Pi/radar thật.
+
+### 2026-12-02 — Gán nhãn 7 bản ghi mới, giữ toàn bộ live trong `train_final` & tạo `AGENTS.md`
+
+**Yêu cầu:** Gán nhãn 7 bản ghi mới từ Pi, sửa lỗi `train_final` đẩy nhầm 36/44 mẫu âm khó sang `val` khiến `mobilenet_v2_radar_live.pt` dừng sớm ở epoch 4, và tạo quy tắc `/learn` (`AGENTS.md`).
+**Thay đổi:**
+- `recordings/labels.json`: gán nhãn 7 bản ghi mới — `train`: `21-44-54` (ngã), `22-26-59` (ngã), `22-06-26` (không ngã 17 phút), `22-52-16` (báo nhầm), `00-22-09_kote` (báo nhầm), `17-33-03_kote` (báo nhầm); `test`: `17-42-56_kote` (báo nhầm).
+- `src/tools/export_windows.py`: hỗ trợ tìm `.npy`/`.csv` trong thư mục `_kote` (`find_recording_file`) và `lookup_prob(tol=0.2s)` để không sót mẫu âm khó khi bản ghi bị hụt frame.
+- `ai/notebooks/scripts/train_model.py`: sửa `train_final()` giữ toàn bộ trial `*_live_*` trong `train` (chỉ tách 20% `val` từ p1–p7).
+- `AGENTS.md` (gốc repo): quy tắc luôn đọc `CLAUDE.md` đầu phiên và tự cập nhật nhật ký `raspberry_pi/CLAUDE.md` cuối phiên.
+**Kiểm tra:** `test_export_windows.py` 4/4 đạt; `build_live_dataset.py --export` tạo `ai/data/processed_live/` = **4.118** cửa sổ (`1.030 fall` + `3.088 non-fall`, trong đó live `train` có `30 fall`, `120 âm khó`, `766 không ngã`); tập `test` giữ riêng 5 bản ghi (`203` cửa sổ).
+**Còn dở:** Chờ push lên GitHub để PC CUDA train lại `mobilenet_v2_radar_live_v2.pt` rồi replay kiểm tra trên 5 bản ghi `test`.
 
 ### 2026-12-02 — Push `raspberry_pi/` (bản ghi mới + model `_live`)
 

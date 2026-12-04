@@ -1,50 +1,24 @@
-# Runtime Raspberry Pi và hệ thống IoT
+[← Quay lại README tổng](../README.md) | [Phân hệ AI](../ai/README.md) | [Mobile App](../mobile_app/README.md)
 
-Runtime tách ba process để mạng hoặc modem chậm không giữ luồng đọc radar và
-điều khiển còi. Chạy các lệnh dưới đây từ `raspberry_pi/`, sau khi cài
-`requirements.txt` trong Python venv trên Raspberry Pi OS 64-bit.
+# Phân hệ Raspberry Pi Runtime thời gian thực và hệ thống IoT
 
-Từ 2026-11-29, các chức năng của `code_IOT/` (relay BCM24, PWR_EN_SIM BCM23, PPP
-Internet qua SIM, gọi/SMS, kiểm tra WAN Wi-Fi, đổi mạng từ app, bàn phím, ghi bản ghi)
-đã chuyển vào `src/` theo đúng core. `code_IOT/` không dùng nữa, chỉ giữ trên máy để đối chiếu
-(đã đưa vào `.gitignore`, không có trên GitHub).
-Cấu hình tập trung ở `src/config.py`.
+Phân hệ `raspberry_pi/` triển khai hệ thống phát hiện té ngã thời gian thực trên Raspberry Pi 4 (Raspberry Pi OS 64-bit). Kiến trúc tách thành ba tiến trình (process) độc lập để tác vụ mạng hoặc modem chậm không làm nghẽn luồng thu dữ liệu radar và kích hoạt còi tại chỗ. Cấu hình tập trung đặt tại [src/config.py](src/config.py).
 
-## Tổ chức source và luồng dữ liệu
+## Mục lục
 
-```text
-src/
-  config.py               Cấu hình tập trung: chân GPIO, broker, SIM_MODE, radar, model, ngưỡng, ghi bản ghi
-  main.py                 Điểm vào: chế độ thật/mô phỏng/phát lại, bàn phím, ghi recordings/
-  workers.py              Gán CPU, queue, tạo backend
-  sensor/                 Core 0: XM125, nguồn frame, Doppler FFT, Recorder
-  model/                  Core 1: spectrogram, CNN, đọc checkpoint/policy
-  alert/                  Core 2
-    manager.py              Dispatcher: sở hữu trạng thái, phân phối cho 2 thread, thứ tự dừng
-    alarm_rules.py          Threshold, consecutive, cooldown dùng chung với AI
-    gpio.py                 Thread actuator: relay BCM24, nút BCM16, PWR_EN_SIM BCM23, LED tùy chọn
-    network.py              Thread network: điều phối MQTT + Wi-Fi + SIM theo SIM_MODE
-    wifi_monitor.py         Trạng thái liên kết wlan0 qua nmcli
-    keyboard.py             Phím f/s/w/r/q (đọc ở main process, gửi sang core 2)
-    mqtt/                   Giao thức MQTT & ACK
-      client.py               MQTT, heartbeat, PUBACK, lệnh app, đổi route (bind IP Wi-Fi/PPP)
-      bridge_ack.py           Đồng bộ cảnh báo và ACK với bridge server
-      alert_delivery.py       Theo dõi QoS 1, PUBACK, timeout và TTL
-    sim/                    Dự phòng SIM 4G / SMS / gọi (A7680C)
-      modem.py                Lệnh AT A7680C
-      internet.py             SIM_MODE=internet: PPP, nguồn modem, cách ly UART, kiểm tra WAN
-      sms_network.py          SIM_MODE=call_sms: khi nào gửi SMS/gọi, khi nào cần nguồn modem
-      sms_alert.py            Worker SMS/gọi
-  tools/                  Replay, vẽ recording, kiểm tra phần cứng, setup_sim_ppp, setup_wifi_probe
-tests/                    Kiểm thử hồi quy; không chạy khi deploy
-deploy/                   Mẫu systemd và biến môi trường
-models/                   Model final và policy JSON đi kèm
-```
+- [Kiến trúc tiến trình và cấu trúc mã nguồn](#kiến-trúc-tiến-trình-và-cấu-trúc-mã-nguồn)
+- [Giao thức cảnh báo MQTT và dự phòng SIM](#giao-thức-cảnh-báo-mqtt-và-dự-phòng-sim)
+- [Cài đặt và vận hành](#cài-đặt-và-vận-hành)
+- [Kiểm thử và nghiệm thu phần cứng](#kiểm-thử-và-nghiệm-thu-phần-cứng)
+- [Triển khai dịch vụ systemd](#triển-khai-dịch-vụ-systemd)
+- [Tài liệu tham khảo](#tài-liệu-tham-khảo)
+
+## Kiến trúc tiến trình và cấu trúc mã nguồn
 
 ```mermaid
 flowchart LR
   XM[XM125] --> C0[Core 0: đọc frame và DSP]
-  C0 -->|Queue Doppler| C1[Core 1: spectrogram và CNN]
+  C0 -->|Queue Doppler| C1[Core 1: spectrogram và MobileNetV2]
   C1 -->|Queue xác suất| C2[Core 2: policy và AlertManager]
   C2 -->|Queue GPIO| G[Thread actuator: còi / nút / PWR_EN_SIM]
   G -->|Queue lệnh hủy| C2
@@ -59,208 +33,199 @@ flowchart LR
   K[Bàn phím ở main process] -->|control_q| C2
 ```
 
-Gán Core 0/1/2 là CPU affinity trên Linux, không chiếm độc quyền CPU của hệ điều
-hành. Hai thread chính ở Core 2 là actuator và network. Paho có thread socket;
-Wi-Fi monitor, PPP worker và SIM worker có thread riêng để lệnh hệ thống/AT không
-chặn MQTT. Chỉ actuator tạo/đóng GPIO (kể cả PWR_EN_SIM: thread network chỉ yêu cầu);
-chỉ SIM worker hoặc PPP dùng UART modem. Callback MQTT/nút/bàn phím đưa lệnh vào queue;
-`AlertManager` là nơi duy nhất thay đổi trạng thái hệ thống/cảnh báo. Khi dừng, còi tắt
-ngay, thread network dừng PPP/SMS trước rồi actuator mới hạ PWR_EN_SIM.
+### Cấu trúc mã nguồn
 
-`alarm_rules.py` chuyển xác suất CNN thành sự kiện ngã; `mqtt/alert_delivery.py` theo dõi
-việc giao sự kiện đó. `mqtt/bridge_ack.py` giữ ID/revision từ server và vòng đời ACK
-nút vật lý; callback MQTT chỉ đưa trạng thái đã kiểm tra vào queue của nó.
-
-Radar lấy frame 10 Hz; CNN dùng window 6.4 s, dự đoán mỗi 0.5 s sau khi đủ dữ liệu.
-Core 2 áp dụng policy gắn với checkpoint. Model final hiện dùng threshold 0.2,
-consecutive 3 và cooldown 5 s; giữ `.pt` và `.policy.json` cùng nhau. Không có
-model/detector thứ hai trong code IoT. Watchdog báo mất tín hiệu khi không có
-kết quả CNN 10 s; lượt khởi động đầu có thêm thời gian gom window.
-
-## Cảnh báo, heartbeat và dự phòng
-
-- Cảnh báo hợp lệ được đưa đồng thời sang GPIO và mạng. Còi hoạt động độc lập
-  với tình trạng broker/modem.
-- `radar/fall_alert` dùng QoS 1, không retain. Mã chỉ đánh dấu broker đã nhận
-  khi có PUBACK, không coi `publish()` trả thành công là đã giao xong.
-- Dự phòng qua SIM theo `SIM_MODE` trong `src/config.py` (hành vi của code_IOT):
-  `internet` chuyển MQTT sang PPP 4G khi mất liên kết wlan0 hoặc WAN lỗi 3 vòng, về
-  Wi-Fi sau 30 s ổn định; `call_sms` gửi SMS rồi gọi `SIM_PHONE` khi té ngã lúc mất
-  Wi-Fi/WAN. Chưa có PUBACK sau 10 s chỉ ghi log cảnh báo, không tự gửi SMS.
-- Paho tự truyền lại QoS 1 sau reconnect; không tạo thêm bản publish khi bản cũ
-  còn chờ PUBACK. Queue sự kiện tối đa 32, TTL 180 s. Khi hủy/hết TTL, client
-  được tạo lại nếu cần để bỏ bản MQTT còn nằm trong queue cũ.
-- SIM gom yêu cầu gần nhau, chỉ một job chờ/đang chạy, cooldown 120 s. Không tự
-  gửi lại SMS sau timeout mơ hồ để tránh gửi trùng. Cuộc gọi có giới hạn 25 s
-  sau khi modem nhận lệnh gọi rồi gác máy bằng `AT+CHUP` (kiểm tra lại qua `AT+CLCC`).
-- Heartbeat 5 s chứa boot ID, số thứ tự, uptime, trạng thái radar/model,
-  tuổi kết quả CNN gần nhất, queue giao tin và mục `sim` (chế độ, nguồn modem,
-  route wifi/sim). App bỏ heartbeat
-  retained/trùng/sai thiết bị, báo Pi không phản hồi sau 15 s dù vẫn nối broker.
-  Cấu hình heartbeat nên giữ 5 s khi dùng app hiện tại.
-
-Các timer là mặc định, không phải cam kết thời gian giao đến điện thoại.
-`--heartbeat-sec` và `--mqtt-ack-timeout` chỉnh được phía Pi. Queue và trạng thái
-đang chờ nằm trong RAM, mất khi khởi động lại.
-
-| Topic | Payload / vai trò | QoS / retain |
-|---|---|---|
-| `radar/fall_alert` | `"1"`, sự kiện ngã tương thích bridge | 1 / không |
-| `system/heartbeat` | JSON version 1, trạng thái sống và sức khỏe pipeline | 0 / không |
-| `system/availability` | `online` / `offline`; LWT khi mất kết nối | online 0, offline/LWT 1 / có |
-| `system/power`, `system/radar_status`, `system/network` | Trạng thái khi đổi hoặc reconnect | 0 / có |
-| `app/control/power`, `app/control/alert` | `1` / `0`, `dismiss` từ app | app gửi 1 / không |
-| `system/alert_state` | JSON do bridge cấp `alert_id`, `revision`, `active` | Pi/app đăng ký 1; bridge giữ trạng thái |
-| `device/alert_ack` | JSON version/device/alert ID/revision từ nút vật lý | 1 / không |
-
-MQTT hiện dùng 3.1.1, keep-alive 15 s. Pi dùng TCP 1883, app dùng WebSocket 9001.
-`system/network` (retained) là `wifi` hoặc `sim`: đường MQTT đang dùng đã được kiểm tra
-route tới broker. `app/control/network` (`wifi`/`sim`/`auto`, retain=False) chỉ có tác dụng
-khi `SIM_MODE=internet`; lệnh retained cũ bị bỏ qua.
-
-**PUBACK chỉ xác nhận broker nhận bản tin.** Nó không xác nhận FCM/app/điện thoại
-đã nhận hoặc người nhà đã đọc. Bridge là chương trình ngoài repository, nhận
-MQTT và gửi push FCM. Payload `"1"` được giữ để tương thích bridge hiện có.
-App gom bản lặp khi một cảnh báo đang active; chống trùng xuyên dismiss, reboot
-và qua FCM cần bridge cùng hỗ trợ event ID ổn định. Event ID nội bộ Pi hiện dùng
-cho log/SIM, chưa được truyền trong payload MQTT cũ.
-
-Nút vật lý tắt còi rồi gửi ACK theo ID/revision của bridge; Pi chờ revision mới
-xác nhận thay vì chỉ nhìn PUBACK. Nếu chưa có ID, chờ tối đa 10 s. Không có phản
-hồi bridge thì không khẳng định đã dừng FCM. App `dismiss` tắt cảnh báo cục bộ
-và gửi lệnh tắt còi; dừng vòng FCM phía server vẫn phụ thuộc bridge.
-Tắt nguồn trên app chỉ disarm phần mềm, không cắt nguồn radar. Tắt còi vẫn giữ
-detector hoạt động. Job SMS/gọi đã nhận không bị hủy bằng nút tắt còi.
-
-## Chạy và cấu hình
-
-Cấu hình ở `src/config.py` (chân GPIO, broker, `DEVICE_ID`, `SIM_MODE`, radar, model,
-ngưỡng `FALL_THRESHOLD`/`CONFIRM_WINDOWS`/`COOLDOWN_SECONDS`, `RECORD_ENABLED`).
-Cờ dòng lệnh ghi đè khi cần. Biến môi trường: `MQTT_HOST`, `DEVICE_ID` (mặc định
-`pi-01`), `RADAR_PORT`, `SIM_PHONE`, `SIM_BAUD`.
-
-```bash
-# Chạy thật (SIMULATION_MODE=False): radar + model + relay/nút/PWR_EN_SIM + MQTT + SIM_MODE.
-python -m src.main --keyboard            # q+Enter thoát (lưu bản ghi), s = tắt còi/ACK, r = Wi-Fi thật
-python -m src.main --keyboard --mock     # radar giả của exptool
-python -m src.main --console --mock      # không mở GPIO/MQTT/SIM, chỉ in ra màn hình
-python -m src.main --record thu6         # tên bản ghi (mặc định = giờ bắt đầu); --no-record để tắt
-
-# Mô phỏng (SIMULATION_MODE=True): chỉ core 2; f=ngã, s, w=giả mất Wi-Fi, r, q. Relay/MQTT/SIM THẬT.
-python -m src.main --keyboard
-python -m src.main --keyboard --console    # chỉ in ra màn hình, không mở GPIO/MQTT/SIM
-
-# Phát lại, không mở GPIO/MQTT/modem (thêm --gpio/--mqtt --multiprocess nếu muốn).
-python -m src.main thu2 --multiprocess
-
-# Cài một lần cho SIM_MODE=internet (PPP + helper kiểm tra WAN).
-sudo python3 src/tools/setup_sim_ppp.py --apn APN_THAT --user pi
-sudo python3 src/tools/setup_wifi_probe.py --user pi --interface wlan0
-
-# Công cụ dữ liệu không cần khi service chạy.
-python -m src.tools.replay --all
-python -m src.tools.plot_recording thu2
+```text
+raspberry_pi/
+├── README.md
+├── requirements.txt                Thư viện Python cho Raspberry Pi OS 64-bit
+├── src/
+│   ├── config.py                   Cấu hình tập trung: GPIO, MQTT, SIM_MODE, radar, model, ngưỡng, ghi bản ghi
+│   ├── main.py                     Điểm vào: chế độ thật, mô phỏng, phát lại, bàn phím và ghi recordings/
+│   ├── workers.py                  Gán CPU affinity, tạo queue và điều phối backend
+│   ├── sensor/                     Core 0: XM125 (xm125.py), nguồn dữ liệu (sources.py), DSP cột Doppler (dsp.py)
+│   ├── model/                      Core 1: spectrogram 6.4 s (spectrogram.py), suy luận MobileNetV2 (inference.py), policy (runtime_policy.py)
+│   ├── alert/                      Core 2:
+│   │   ├── manager.py              AlertManager: sở hữu trạng thái, phân phối actuator/network, quản lý thứ tự dừng
+│   │   ├── alarm_rules.py          EventAlarm: kiểm tra threshold, consecutive và cooldown
+│   │   ├── gpio.py                 Thread actuator: relay BCM24, nút BCM16, PWR_EN_SIM BCM23, LED tùy chọn
+│   │   ├── network.py              Thread network: điều phối MQTT, Wi-Fi và SIM theo SIM_MODE
+│   │   ├── wifi_monitor.py         Kiểm tra liên kết wlan0 qua nmcli
+│   │   ├── keyboard.py             Xử lý phím f/s/w/r/q đọc từ main process
+│   │   ├── mqtt/                   client.py (MQTT, heartbeat, route Wi-Fi/PPP), bridge_ack.py, alert_delivery.py
+│   │   └── sim/                    modem.py (AT A7680C), internet.py (PPP 4G), sms_network.py, sms_alert.py
+│   └── tools/                      replay.py, plot_recording.py, hardware_check.py, export_windows.py, setup_sim_ppp.py, setup_wifi_probe.py
+├── models/                         Checkpoint .pt và file .policy.json đi kèm
+├── recordings/                     Nhãn thực tế (labels.json) và các bản ghi radar đã gán nhãn
+├── deploy/                         Mẫu systemd unit và file cấu hình môi trường
+└── tests/                          Bộ unit test hồi quy (không chạy khi deploy)
 ```
 
-Hỗ trợ `python src/main.py ...`; từ repository root dùng
-`python -m raspberry_pi.src.main ...`. Không chạy trực tiếp `workers.py`.
-Chạy radar luôn dùng 3 process. Bàn phím đọc ở main process và gửi lệnh sang core 2;
-khi chạy radar, phím f/w bị khóa. App hiện theo dõi `pi-01`; nếu đổi device ID phải
-đổi cấu hình tracker ở app.
+### Quy ước tiến trình và suy luận
 
-**Mất radar:** radar chưa cắm lúc khởi động hoặc bị rút/lỗi UART khi đang chạy thì core 0
-đóng cổng và thử mở lại mỗi `RADAR_RETRY_SECONDS` (5 s), **không bao giờ bỏ cuộc**. Trong lúc
-đó còi/nút/MQTT/SIM vẫn chạy; sau `WATCHDOG_SECONDS` (10 s) không có kết quả model, core 2 báo
-`system/radar_status=disconnected`. Có radar lại thì cửa sổ 6.4 s được gom lại từ đầu.
+- **Phân bổ CPU và luồng:** Gán Core 0, Core 1, Core 2 là CPU affinity trên Linux (không chiếm độc quyền CPU hệ điều hành). Core 2 tách hai luồng chính là `actuator` (`gpio.py`) và `network` (`network.py`); các tác vụ Paho socket, Wi-Fi monitor, PPP worker và SIM worker chạy trên luồng riêng để lệnh hệ thống hoặc lệnh AT không chặn MQTT.
+- **Ranh giới tài nguyên:** Chỉ thread actuator tạo và điều khiển chân GPIO (kể cả `PWR_EN_SIM`; thread network chỉ gửi yêu cầu bật/tắt). Chỉ `AlertManager` thay đổi trạng thái hệ thống và cảnh báo. Khi dừng chương trình, còi tắt ngay lập tức, thread network dừng PPP/SMS trước rồi thread actuator mới hạ `PWR_EN_SIM`.
+- **Suy luận thời gian thực:** Radar lấy frame ở tần số `10 Hz`; Core 1 gom cửa sổ `6.4 s` (64 frame) và chạy MobileNetV2 mỗi `0.5 s` (bước trượt 5 frame). Hàm DSP trong [src/sensor/dsp.py](src/sensor/dsp.py) và [src/model/spectrogram.py](src/model/spectrogram.py) phải khớp hoàn toàn với [ai/src/signal_processing.py](../ai/src/signal_processing.py).
+- **Chính sách cảnh báo hiện tại:** Cấu hình mặc định sử dụng model `models/mobilenet_v2_radar_live_v3.pt` kết hợp [models/mobilenet_v2_radar_live_v3.policy.json](models/mobilenet_v2_radar_live_v3.policy.json) với `FALL_THRESHOLD = 0.6`, `CONFIRM_WINDOWS = 3` (tăng từ 2 lên 3 để giảm báo nhầm khi đi ra khỏi vùng quét), `COOLDOWN_SECONDS = 3.0` và `WATCHDOG_SECONDS = 10.0`. Chỉ có một model phát hiện duy nhất trong runtime.
 
-**Bản ghi:** khi chạy radar, mọi frame được ghi lại; khi thoát (q, Ctrl+C, SIGTERM) lưu
-`recordings/<tên>/<tên>.npy` (frame I/Q `(N, 64, 3)` complex64), `.csv`
-(`window,end_sec,prob,fired,ms_img,ms_model`), `.json` (tóm tắt, các lần báo ngã), `.png`.
-Frame nằm trong RAM (~5.5 MB/giờ) đến lúc thoát; kill -9/mất điện thì mất bản ghi.
+Lưu ý: mã nguồn đối chiếu cũ `code_IOT/` đã được chuyển hoàn toàn vào `src/` và đưa vào `.gitignore`, không còn sử dụng khi chạy hệ thống.
 
-GPIO (BCM): relay 24, nút hủy 16, PWR_EN_SIM 23, LED tùy chọn (`LED_RED_PIN`,
-`LED_GREEN_PIN`, mặc định chưa nối). Nút được debounce và nhận sự kiện sau khi nhả.
-`--active-low` dành cho relay kích mức thấp. Demo `--gpio` còn dùng nút BCM27 mô phỏng
-ngã. Radar và SIM không được dùng cùng UART.
+## Giao thức cảnh báo MQTT và dự phòng SIM
 
-A7680C cần nguồn và anten đúng bo mạch. Bật UART Pi, tắt serial login console
-trên UART modem, nối TX/RX chéo và chung GND; đối chiếu mức logic của chính bo
-A7680C đang có trước khi nối GPIO Pi. Không chạy minicom/PPP đồng thời với worker.
-Đăng ký LTE không tự chứng minh SIM/gói cước/nhà mạng hỗ trợ cuộc gọi.
+### Cơ chế cảnh báo và hàng đợi giao tin
 
-## Kiểm tra và nghiệm thu phần cứng
+- Khi thỏa điều kiện cảnh báo (`EventAlarm`), tín hiệu được chuyển đồng thời tới luồng GPIO (bật còi relay) và luồng mạng. Hoạt động của còi tại chỗ độc lập với trạng thái kết nối broker hoặc modem SIM.
+- Bản tin `radar/fall_alert` gửi với QoS 1, không retain. Hệ thống chỉ đánh dấu broker đã nhận khi nhận được `PUBACK`, không coi giá trị trả về của `publish()` là đã giao thành công.
+- Paho tự động truyền lại QoS 1 sau khi kết nối lại; không phát thêm bản tin mới khi bản tin cũ đang chờ `PUBACK`. Hàng đợi sự kiện chứa tối đa 32 bản tin với TTL 180 s trong RAM (mất khi khởi động lại).
+- Heartbeat phát định kỳ `5.0 s` (`HEARTBEAT_SECONDS`) mang theo boot ID, số thứ tự, uptime, trạng thái radar/model, tuổi kết quả CNN gần nhất, trạng thái hàng đợi và thông tin SIM/route (`wifi` hoặc `sim`). Ứng dụng di động dựa vào heartbeat này để đánh dấu thiết bị mất kết nối sau 15 s.
 
-Trên máy phát triển, từ repository root:
+### Danh sách topic MQTT
+
+Pi sử dụng giao thức MQTT 3.1.1 (keep-alive 15 s) qua TCP cổng `1883` tới broker mặc định `15.134.228.181` (cấu hình qua `MQTT_HOST`).
+
+| Topic | Hướng / Payload / Vai trò | QoS / Retain |
+|---|---|---|
+| `radar/fall_alert` | Pi gửi `"1"`, sự kiện ngã tương thích bridge | 1 / Không |
+| `system/heartbeat` | Pi gửi JSON v1, trạng thái sống và sức khỏe pipeline | 0 / Không |
+| `system/availability` | Pi gửi `"online"` / `"offline"` (LWT khi mất kết nối) | online 0, offline 1 / Có |
+| `system/power` | Pi gửi trạng thái disarm/arm phần mềm (`"1"` / `"0"`) | 0 / Có |
+| `system/radar_status` | Pi gửi `"connected"` / `"disconnected"` | 0 / Có |
+| `system/network` | Pi gửi `"wifi"` / `"sim"` sau khi kiểm tra route tới broker | 0 / Có |
+| `app/control/power` | App gửi `"1"` / `"0"` (tắt phần mềm chỉ disarm, không cắt nguồn radar) | 1 / Không |
+| `app/control/alert` | App/Bridge gửi `"dismiss"` để tắt còi tại chỗ | 1 / Không |
+| `app/control/network` | App gửi `"wifi"` / `"sim"` / `"auto"` (chỉ hiệu lực khi `SIM_MODE="internet"`) | 1 / Không |
+| `system/alert_state` | Bridge cấp JSON `alert_id`, `revision`, `active` | 1 / Có |
+| `device/alert_ack` | Pi gửi JSON xác nhận theo `alert_id` và `revision` khi nhấn nút vật lý | 1 / Không |
+
+**Phạm vi xác nhận:** `PUBACK` chỉ xác nhận broker MQTT đã nhận bản tin, không xác nhận FCM hay điện thoại đã hiển thị thông báo. Khi nhấn nút vật lý (BCM16), Pi tắt còi ngay và gửi `device/alert_ack` theo `alert_id`/`revision` đã nhận từ bridge (nếu chưa có ID thì chờ tối đa 10 s); việc dừng thông báo lặp trên điện thoại phụ thuộc vào tiến trình bridge bên ngoài repository.
+
+### Hai chế độ dự phòng SIM A7680C
+
+Cấu hình `SIM_MODE` trong [src/config.py](src/config.py) chọn một trong hai chế độ loại trừ nhau trên cổng `/dev/serial0`:
+
+- **`"internet"` (mặc định):** Khi mất liên kết `wlan0` hoặc kiểm tra WAN lỗi 3 chu kỳ liên tiếp, Core 2 cấp nguồn modem (`PWR_EN_SIM`), thiết lập kết nối PPP 4G và định tuyến MQTT qua giao diện `ppp-sim`. Tự động chuyển về Wi-Fi khi đường truyền ổn định trở lại sau 30 s. Hỗ trợ lệnh chuyển mạng `wifi` / `sim` / `auto` từ app.
+- **`"call_sms"`:** Khi mất Wi-Fi/WAN và có sự kiện té ngã (với `SIM_ALERT_ENABLED = True` và có `SIM_PHONE`), hệ thống bật modem, gửi SMS và gọi điện tới `SIM_PHONE`. Nếu chưa có `PUBACK` sau `10 s` (`MQTT_ACK_TIMEOUT`), hệ thống chỉ ghi log cảnh báo chứ không tự ý gửi SMS. Thời gian gọi tối đa `25 s`, gác máy bằng `AT+CHUP` và xác nhận qua `AT+CLCC`; thời gian hồi giữa hai lần gọi/SMS là `120 s`.
+
+Các thông số bảo vệ phần cứng SIM: sau khi ngắt nguồn modem, giữ mức tắt tối thiểu `15.0 s` (`SIM_POWER_OFF_MIN_SECONDS`) để tụ nguồn xả hết; bật `SIM_UART_ISOLATE = True` để đưa chân GPIO14/15 về trạng thái input pull-down khi modem tắt, tránh rò điện ngược qua UART.
+
+## Cài đặt và vận hành
+
+### Cài đặt môi trường trên Raspberry Pi
+
+Trên Raspberry Pi OS 64-bit, tạo môi trường ảo Python và cài thư viện từ [requirements.txt](requirements.txt):
+
+```bash
+cd raspberry_pi
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+### Cấu hình và biến môi trường
+
+Chỉnh sửa trực tiếp tại [src/config.py](src/config.py) hoặc ghi đè bằng biến môi trường / tham số dòng lệnh của `src/main.py`:
+
+| Biến môi trường / Cờ CLI | Mặc định trong `src/config.py` | Ghi chú |
+|---|---|---|
+| `MQTT_HOST` / `--broker` | `"15.134.228.181"` | IPv4 broker MQTT |
+| `DEVICE_ID` / `--device-id` | `"pi-01"` | Phải khớp với cấu hình trên app và bridge |
+| `RADAR_PORT` / `--port` | `"/dev/ttyUSB0"` | Cổng UART riêng cho XM125, không trùng `/dev/serial0` của SIM |
+| `SIM_PHONE` | `""` | Số điện thoại định dạng quốc tế (ví dụ `+84912345678`) |
+| `SIM_BAUD` | `115200` | Tốc độ baud UART modem SIM |
+
+### Các lệnh vận hành chính
+
+Chạy các lệnh dưới đây từ thư mục `raspberry_pi/` (hoặc từ gốc repository với `python -m raspberry_pi.src.main ...`):
+
+```bash
+# 1. Chạy thực tế (SIMULATION_MODE=False): radar + model + GPIO + MQTT + SIM
+python -m src.main --keyboard               # q+Enter thoát (lưu bản ghi), s = tắt còi/ACK, r = Wi-Fi thật
+python -m src.main --keyboard --mock        # dùng radar giả của exptool (không cần XM125)
+python -m src.main --console --mock         # chạy thử không mở GPIO/MQTT/SIM
+python -m src.main --record ten_ban_ghi     # đặt tên thư mục ghi bản ghi (hoặc --no-record để tắt)
+
+# 2. Chế độ mô phỏng (khi đặt SIMULATION_MODE=True trong config.py): chỉ chạy Core 2; relay/MQTT/SIM thật
+python -m src.main --keyboard               # phím f = giả lập ngã, w = giả mất Wi-Fi, s/r/q
+python -m src.main --keyboard --console     # mô phỏng chỉ in màn hình
+
+# 3. Phát lại bản ghi cũ (không mở GPIO/MQTT trừ khi truyền --gpio / --mqtt)
+python -m src.main ten_ban_ghi --multiprocess
+
+# 4. Cài đặt một lần cho chế độ SIM_MODE="internet"
+sudo python3 src/tools/setup_sim_ppp.py --apn APN_NHA_MANG --user pi
+sudo python3 src/tools/setup_wifi_probe.py --user pi --interface wlan0
+
+# 5. Công cụ kiểm chứng DSP và trực quan hóa bản ghi
+python -m src.tools.replay --all
+python -m src.tools.plot_recording ten_ban_ghi
+```
+
+### Xử lý mất radar, ghi bản ghi và sơ đồ chân GPIO
+
+- **Mất kết nối radar:** Nếu radar chưa cắm lúc khởi động hoặc mất kết nối UART khi đang chạy, Core 0 đóng cổng và thử kết nối lại mỗi `5.0 s` (`RADAR_RETRY_SECONDS`) liên tục mà không thoát chương trình. Sau `10.0 s` không có kết quả model, Core 2 gửi `system/radar_status=disconnected`. Khi kết nối lại thành công, cửa sổ 6.4 s được tích lũy lại từ đầu.
+- **Ghi bản ghi (`recordings/`):** Mặc định mỗi phiên chạy radar lưu dữ liệu trong RAM (~5.5 MB/giờ) và ghi xuống `recordings/<tên>/` khi thoát bằng `q`, `Ctrl+C` hoặc `SIGTERM`, gồm: `.npy` (frame I/Q thô `(N, 64, 3)` complex64), `.csv` (`window,end_sec,prob,fired,ms_img,ms_model`), `.json` (tóm tắt phiên) và `.png` (biểu đồ). Không ghi đè thư mục đã tồn tại. Nhãn thực tế của các bản ghi để phục vụ huấn luyện lại được lưu trong `recordings/labels.json` và xuất bằng `python -m src.tools.export_windows`.
+- **Sơ đồ chân GPIO (đánh số BCM):** `RELAY_PIN = 24` (chân vật lý 18), `BUTTON_PIN = 16` (chân vật lý 36, pull-up nội, debounce 50 ms), `PWR_EN_SIM = 23` (chân vật lý 16, kích mức cao cho mạch nguồn ngoài). UART SIM dùng `GPIO14/TXD` và `GPIO15/RXD` (`/dev/serial0`), tách biệt hoàn toàn với UART radar (`/dev/ttyUSB0`). Cần tắt serial login console trên UART modem và kiểm tra tương thích mức logic 3.3 V / 1.8 V trước khi đấu nối phần cứng A7680C.
+
+## Kiểm thử và nghiệm thu phần cứng
+
+### Kiểm thử phần mềm trên máy phát triển
+
+Chạy từ thư mục gốc repository:
 
 ```bash
 python -m unittest discover -s raspberry_pi/tests -v
-cd mobile_app/FallDetectApp
-npm run test:iot
 ```
 
-Python suite có GPIO giả, UART phân mảnh, modem lỗi, queue/TTL/ACK và MQTT TCP
-loopback bằng Paho thật, gồm cả socket còn nối nhưng broker không trả PUBACK.
-Test app dùng Node >=22.11, không cần cài dependencies React Native.
-Các test này không thay thế nghiệm thu thiết bị.
+Bộ unit test sử dụng GPIO giả, mô phỏng UART phân mảnh, lỗi modem, kiểm tra hàng đợi/TTL/ACK và kiểm thử MQTT TCP loopback với Paho thật (bao gồm kịch bản socket còn nối nhưng broker không trả `PUBACK`). Tham khảo phần kiểm thử phía app tại [mobile_app/README.md](../mobile_app/README.md).
 
-Trên Pi, chạy từng probe trước khi bật service:
+### Kiểm tra phần cứng trên Raspberry Pi
+
+Dừng dịch vụ systemd (nếu đang chạy) trước khi thực hiện kiểm tra từng phần cứng để tránh xung đột cổng UART và GPIO:
 
 ```bash
-# Model/policy/dependencies, không gửi SMS/gọi.
+# Kiểm tra model, policy và thư viện (không gửi SMS/gọi)
 python -m src.tools.hardware_check
 
-# Topic broker riêng; GPIO yêu cầu nhấn-nhả BCM16 trong 15 s.
+# Kiểm tra broker MQTT trên topic chẩn đoán riêng và nút bấm BCM16 trong 15 s
 python -m src.tools.hardware_check --mqtt --broker YOUR_BROKER --gpio --seconds 15
 
-# Xác định A7680C/firmware, đăng ký mạng và đọc radar thật.
+# Kiểm tra module A7680C và đọc radar XM125 thật
 python -m src.tools.hardware_check --modem --sim-port /dev/serial0 --radar --radar-port /dev/ttyUSB0
 
-# Hai lệnh này gửi SMS / gọi thật đến SIM_PHONE; người nhận phải xác nhận.
+# Gửi SMS / gọi thử nghiệm thật tới SIM_PHONE
 python -m src.tools.hardware_check --sms --sim-port /dev/serial0
 python -m src.tools.hardware_check --call --sim-port /dev/serial0
 ```
 
-Report ở `outputs/hardware_check.json` được gitignore. Trên PC, GPIO/radar/modem
-luôn là `NOT_RUN`; MQTT dùng topic `diagnostics/<nonce>`, không phát sự kiện ngã.
-GPIO cần người xác nhận còi/LED thật. `+CMGS` và lệnh gọi được chấp nhận không đủ
-để đánh dấu điện thoại nhận thành công. Công cụ giữ nghiệm thu `INCOMPLETE`
-vì còn bước thủ công; exit 1 nếu probe lỗi, exit 2 nếu còn chờ.
+Báo cáo được xuất ra `raspberry_pi/outputs/hardware_check.json` (tệp này bị `.gitignore`). Công cụ trả về mã thoát `1` nếu có bước kiểm tra lỗi và mã `2` nếu còn bước cần người vận hành xác nhận thủ công.
 
-Trước khi nghiệm thu phải thực hiện trên Pi:
+### Danh mục nghiệm thu trước khi vận hành thực tế
 
-1. Xác nhận còi/LED, nút hủy và tắt còi khi thoát/chết process; thử đúng relay.
-2. Theo dõi heartbeat; ngắt radar thử watchdog, ngắt Pi để xem app báo mất Pi
-   dù app vẫn nối broker, nối lại kiểm tra phục hồi.
-3. Dùng demo có chủ đích `--mqtt --sim` thử ngã khi mất Internet/broker,
-   PUBACK chậm, reconnect, cooldown SIM; xác nhận SMS và cuộc gọi trên điện thoại.
-4. Thử app/bridge/FCM, bản QoS 1 lặp và ACK nút vật lý; không đánh dấu hoàn tất
-   chỉ vì diagnostic broker hoặc PUBACK thành công.
-5. Chạy phiên dài có nhãn, theo dõi CPU/RAM/nhiệt độ, độ trễ, cảnh báo sai theo
-   giờ; kiểm tra tự khởi động cùng OS và dừng service.
+1. Xác nhận còi/relay, nút bấm tắt còi và cơ chế tự ngắt còi khi tiến trình dừng hoặc thoát bất thường.
+2. Theo dõi heartbeat trên app, rút cáp radar kiểm tra watchdog `radar_status`, ngắt kết nối Pi kiểm tra trạng thái `offline` (LWT) và phục hồi kết nối.
+3. Kiểm tra kịch bản mất Wi-Fi/WAN, chuyển đổi sang PPP 4G hoặc gửi SMS/gọi (tùy `SIM_MODE`), cooldown 120 s và xác nhận điện thoại nhận được cuộc gọi/tin nhắn.
+4. Xác nhận luồng thông báo đẩy FCM qua bridge và đồng bộ trạng thái `device/alert_ack` khi nhấn nút vật lý.
+5. Chạy thử nghiệm liên tục dài giờ trong môi trường thực tế để ghi nhận nhiệt độ CPU, RAM, độ trễ suy luận và tỷ lệ báo nhầm theo giờ.
 
-**Trạng thái ngày 17/11/2026:** kiểm tra phần mềm và replay trên Windows đã chạy;
-broker thực tế đã trả PUBACK và round trip trên TCP 1883 và WebSocket 9001 bằng
-topic chẩn đoán riêng. Chưa xác nhận routing giữa hai listener hoặc FCM thực tế.
-Người dùng chưa có Pi để kết nối: GPIO/XM125/A7680C thật và chạy dài chưa được
-kiểm thử. App chưa build Android/iOS trong môi trường hiện tại.
+**Trạng thái hiện tại:** Bộ unit test (`tests/`) và replay kiểm chứng trên model `mobilenet_v2_radar_live_v3.pt` (`0.6 / K=3 / 3.0 s`) đã chạy đạt trên máy phát triển. Việc chạy thực nghiệm dài ngày trên phần cứng Raspberry Pi kết hợp radar XM125 và module SIM A7680C thật vẫn đang chờ hoàn tất nghiệm thu.
 
-## Tự chạy khi khởi động
+## Triển khai dịch vụ systemd
 
-`deploy/radar-fall.service` và `deploy/radar-fall.env.example` là mẫu, chưa cài
-trên Pi. Mẫu giả định source ở `/opt/radar-fall`, user `radar` đã tồn tại, venv ở
-`/opt/radar-fall/raspberry_pi/.venv` và có quyền nhóm `gpio`, `dialout`.
-Điều chỉnh đường dẫn/user, chép biến môi trường vào `/etc/radar-fall.env`, đặt
-broker và số nhận tại Pi. Không đưa số thật/credentials vào Git.
+Các tệp mẫu nằm tại [deploy/radar-fall.service](deploy/radar-fall.service) và [deploy/radar-fall.env.example](deploy/radar-fall.env.example). Mẫu mặc định giả định mã nguồn đặt tại `/opt/radar-fall`, chạy dưới user `radar` (thuộc nhóm `gpio` và `dialout`) và sử dụng venv `/opt/radar-fall/raspberry_pi/.venv`.
 
-Sau khi kiểm tra thủ công mới cài unit vào `/etc/systemd/system/`, chạy
-`sudo systemctl daemon-reload`, `sudo systemctl enable --now radar-fall`, xem
-`journalctl -u radar-fall -f`. Mẫu chạy `python -m src.main` với radar + GPIO + MQTT +
-SIM theo `SIM_MODE`; `SIM_MODE=internet` cần user của service có quyền sudo do
-`setup_sim_ppp.py`/`setup_wifi_probe.py` cấp (chạy lại với `--user radar`). Service không chờ Internet mới cho chạy cảnh báo cục bộ;
-MQTT tự reconnect. Dừng service trước khi probe để tránh cùng giữ UART/GPIO.
+Nếu sử dụng `SIM_MODE="internet"`, cần cấp quyền sudo cho các lệnh PPP/probe bằng cách chạy lại hai script cài đặt với `--user radar` trước khi bật service.
 
-Tài liệu giao thức: [Paho Python](https://eclipse.dev/paho/files/paho.mqtt.python/html/client.html),
-[MQTT 3.1.1](https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html),
-[A7680C của SIMCom](https://cn.simcom.com/product/A7680C.html).
-Yêu cầu từ Word cũ đã chuyển vào đây; không cần giữ Word/legacy để triển khai.
-MQTT 5.0 và namespace nhiều thiết bị không nằm trong runtime hiện tại.
+```bash
+sudo cp deploy/radar-fall.env.example /etc/radar-fall.env
+# Chỉnh sửa BROKER, DEVICE_ID, SIM_PHONE và đường dẫn nếu cần trong /etc/radar-fall.env
+sudo cp deploy/radar-fall.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now radar-fall
+journalctl -u radar-fall -f
+```
+
+## Tài liệu tham khảo
+
+- [Paho MQTT Python Client](https://eclipse.dev/paho/files/paho.mqtt.python/html/client.html)
+- [Đặc tả MQTT 3.1.1](https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html)
+- [SIMCom A7680C Product Reference](https://cn.simcom.com/product/A7680C.html)

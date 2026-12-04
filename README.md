@@ -1,121 +1,102 @@
-# Radar fall detection
+# Radar Fall Detection
 
-Dự án phát hiện ngã từ radar XM125/A121: thu dữ liệu I/Q, tạo spectrogram
-micro-Doppler, huấn luyện MobileNetV2 và triển khai cảnh báo trên Raspberry Pi.
-Ứng dụng React Native nhận trạng thái/cảnh báo qua MQTT.
+Hệ thống phát hiện té ngã sử dụng cảm biến radar sóng milimet **Acconeer XM125 (A121, 60.5 GHz)**, trích xuất spectrogram micro-Doppler để phân loại trạng thái `fall` / `non-fall` bằng mô hình **MobileNetV2**, triển khai suy luận thời gian thực trên **Raspberry Pi** và gửi cảnh báo tới ứng dụng di động **React Native** qua MQTT/FCM.
 
-| Thư mục | Nội dung |
+## Mục lục
+
+- [Tổng quan hệ thống](#tổng-quan-hệ-thống)
+- [Kiến trúc tổng thể](#kiến-trúc-tổng-thể)
+- [Các phân hệ và tài liệu chi tiết](#các-phân-hệ-và-tài-liệu-chi-tiết)
+- [Cấu trúc thư mục](#cấu-trúc-thư-mục)
+- [Kiểm thử tổng thể](#kiểm-thử-tổng-thể)
+- [Quy ước Git và giới hạn hiện tại](#quy-ước-git-và-giới-hạn-hiện-tại)
+
+## Tổng quan hệ thống
+
+Hệ thống giải quyết bài toán phát hiện té ngã không tiếp xúc (non-contact) dựa trên tín hiệu I/Q từ radar FMCW/pulsed coherent (A121) đặt trong phòng. Chuỗi xử lý đầu-cuối (end-to-end) gồm các bước: thu frame I/Q qua UART, khử thành phần tĩnh (DC removal), biến đổi FFT tạo phổ micro-Doppler, chuẩn hóa thành ảnh đầu vào cho mạng MobileNetV2, hậu xử lý xác suất theo chuỗi thời gian và kích hoạt cảnh báo đa kênh (còi tại chỗ, MQTT/FCM, dự phòng SIM 4G/SMS).
+
+| Thành phần / Tham số | Giá trị kỹ thuật |
 |---|---|
-| `ai/src/` | Thu dữ liệu, tiền xử lý, chọn window và báo cáo chất lượng |
-| `ai/notebooks/` | Notebook đánh giá model và chọn policy trên validation |
-| `ai/notebooks/scripts/` | Script huấn luyện và các hàm dùng chung của notebook |
-| `ai/data/` | Dữ liệu radar, ảnh đầu vào và metadata/override |
-| `ai/outputs/` | Checkpoint, log huấn luyện và kết quả đánh giá |
-| `raspberry_pi/` | Runtime ba process, GPIO, MQTT và SIM; xem [hướng dẫn triển khai](raspberry_pi/README.md) |
-| `mobile_app/FallDetectApp/` | Ứng dụng React Native |
+| Cảm biến radar | Acconeer XM125 / A121 (60.5 GHz), giao tiếp UART 115200 baud |
+| Cấu hình quét | `start_point=400`, `step_length=240`, `num_points=3` (~1.0 / 1.6 / 2.2 m), `PROFILE_5`, `HWAAS=32` |
+| Tần số lấy mẫu | `frame_rate=10 Hz`, `sweeps_per_frame=64`, `sweep_rate=2800 Hz` |
+| Trục vận tốc micro-Doppler | Phạm vi `±3.47 m/s`, độ phân giải `0.108 m/s` (43.75 Hz/bin); âm = tiến lại gần, dương = ra xa |
+| Cửa sổ spectrogram | 64 frame (6.4 s), `to_db` → cắt percentile 1–99% → min-max `[0, 1]` → resize bicubic `224×224` |
+| Bước trượt (stride) | Huấn luyện mặc định 1.0 s (fall/non-fall 12 s) hoặc 3.2 s (non-fall 30/60 s); chạy thực tế và replay 0.5 s (5 frame) |
+| Mô hình phân loại | MobileNetV2 (pretrained ImageNet, 2 lớp `non-fall` / `fall`) |
+| Chính sách cảnh báo trên Pi | `mobilenet_v2_radar_live_v3.pt`: `threshold=0.6`, `consecutive=3`, `cooldown=3.0 s` |
 
-## AI trên máy phát triển
+## Kiến trúc tổng thể
 
-Dùng Python 3.12 và cài dependencies trong môi trường riêng:
-
-```bash
-python -m venv .venv
-# Windows PowerShell: .venv\Scripts\Activate.ps1
-# Linux/macOS: source .venv/bin/activate
-python -m pip install -r ai/requirements.txt
+```mermaid
+flowchart LR
+  XM[XM125 / A121<br/>UART 115200] --> PI[Raspberry Pi<br/>Core 0 DSP · Core 1 CNN · Core 2 Alert]
+  PI -->|GPIO| HW[Còi relay / Nút bấm / PWR_EN_SIM]
+  PI -->|Wi-Fi hoặc PPP 4G| EC2[Hạ tầng EC2<br/>Mosquitto 1883/9001 · Bridge FCM · FastAPI]
+  PI -->|SIM_MODE=call_sms| SIM[Module A7680C<br/>SMS / Cuộc gọi]
+  EC2 <-->|MQTT WebSocket / FCM / HTTP| APP[Mobile App<br/>FallDetectApp React Native]
 ```
 
-Quy trình dữ liệu: `data_acquisition.py` → `image_preprocessing.py` →
-`window_selection.py` → `train_model.py`. Chạy các script từ repository root,
-ví dụ `python ai/src/image_preprocessing.py` hoặc `python ai/notebooks/scripts/train_model.py --help`.
-Tiền xử lý/chọn window sẽ cập nhật dataset; chỉ chạy khi chủ động thêm hoặc duyệt dữ liệu.
+Repository tách biệt rõ hai pha thực thi:
 
-- [model_eval.ipynb](ai/notebooks/model_eval.ipynb) tổng hợp cả ba seed của
-  `loso_p7_full` và `cv_p7_full` từ xác suất đã lưu. Phần replay chi tiết vẽ
-  train/validation loss, tính ROC-AUC và PR-AUC, rồi báo cáo ma trận nhầm lẫn theo window.
-- [postprocessing_eval.ipynb](ai/notebooks/postprocessing_eval.ipynb) trình bày
-  từng bước chọn `threshold` và `consecutive`. Mỗi fold suy ra các cặp ứng viên
-  từ xác suất và độ dài chuỗi validation, chọn theo F1 rồi khóa cặp trước khi chấm test.
-  Chỉ số cảnh báo tính theo trial với thời lượng thu đầy đủ.
-  Hai notebook dùng chung kết quả replay tại
-  `ai/outputs/postprocessing/loso_p7_full_radar_specaug_s1_f1/`.
-- Chạy notebook từ repository root hoặc `ai/notebooks/`. Hai script
-  `postprocessing.py` và `deployment_eval.py` trong `ai/notebooks/scripts/`
-  dùng chung code policy/DSP của Pi.
+- **Pha nghiên cứu và huấn luyện (`ai/`):** Chạy offline trên PC/GPU để thu thập dữ liệu, tiền xử lý, chọn cửa sổ bằng thuật toán Power Burst Curve (PBC), huấn luyện mô hình và đánh giá hậu xử lý.
+- **Pha triển khai (`raspberry_pi/` và `mobile_app/`):** Phần mềm trên Raspberry Pi chạy độc lập hoàn toàn với `ai/`, không import mã nguồn từ `ai/`. Phía máy chủ trung gian (Mosquitto broker, FCM bridge và API lịch sử trên EC2) chạy ngoài repository này; các script tham chiếu của bridge nằm tại `mobile_app/FallDetectApp/docs/examples/`.
 
-Các chỉ số báo động trong `summary*.json` mới dùng policy tối ưu F1 trên validation
-của từng fold. Mục `alarm_policy` ghi các cặp đã chọn. Notebook tính lại từ xác suất
-validation và test, kể cả với các summary được tạo trước thay đổi này.
-Dùng `--out-name` mới nếu đổi split của một bộ kết quả, kể cả khi dùng `--overwrite`.
+## Các phân hệ và tài liệu chi tiết
 
-Cấu hình `radar_specaug` áp dụng `time shift` tối đa 0,5 s, `frequency disturbance`
-và `frequency shift` trong lúc train. Khoảng dịch thời gian của mẫu `fall` dựa trên
-mốc PBC để giữ trọn đoạn ngã trong window. Checkpoint lưu các tham số trong
-`augmentation_policy`.
+| Phân hệ | Tài liệu chi tiết | Phạm vi phụ trách |
+|---|---|---|
+| AI & Xử lý tín hiệu | [ai/README.md](ai/README.md) | Thu thập dữ liệu XM125, DSP micro-Doppler, chọn cửa sổ PBC, `RadarSpecAugment`, huấn luyện MobileNetV2, đánh giá LOSO/CV và hậu xử lý |
+| Runtime Raspberry Pi | [raspberry_pi/README.md](raspberry_pi/README.md) | Kiến trúc 3 tiến trình ghim CPU core, suy luận thời gian thực, GPIO relay/nút bấm, giao thức MQTT QoS 1, dự phòng SIM A7680C và kiểm tra phần cứng |
+| Ứng dụng di động | [mobile_app/README.md](mobile_app/README.md) | Ứng dụng React Native (`FallDetectApp`), giao thức cảnh báo lặp MQTT/FCM, đồng bộ lịch sử API EC2, cấu hình thông báo và build APK Android |
 
-Window dài 6.4 s. Fall thu 12 s và dùng stride 1 s. Sau khi chọn hoạt động
-non-fall, chọn thời lượng thu 12, 30 hoặc 60 s. Bước tiền xử lý mặc định dùng
-stride 1 s cho non-fall 12 s và stride 3.2 s cho non-fall 30/60 s.
-Việc đổi dataset cần train/đánh giá lại, không ghép log cũ với metadata mới.
+## Cấu trúc thư mục
 
-### Train LOSO 6 người trên CUDA
-
-Trên máy NVIDIA, dùng môi trường Python 3.12 riêng và cài bản PyTorch CUDA phù hợp
-với GPU và driver. Ví dụ với bản CUDA 12.6. [Các bộ cài PyTorch 2.14](https://pytorch.org/get-started/previous-versions/#v2140)
-
-```bash
-python -m pip install torch==2.14.0 torchvision==0.29.0 --index-url https://download.pytorch.org/whl/cu126
-python -m pip install -r ai/requirements.txt
-python -c "import torch; assert torch.cuda.is_available(); print(torch.cuda.get_device_name(0), torch.version.cuda)"
+```text
+capstone_project/
+├── README.md                       Tài liệu tổng quan dự án
+├── ai/                             Phân hệ xử lý dữ liệu, huấn luyện và đánh giá mô hình
+│   ├── README.md                   Tài liệu kỹ thuật phân hệ AI
+│   ├── requirements.txt            Thư viện Python cho môi trường phát triển/GPU
+│   ├── src/                        Thu dữ liệu, DSP, PBC, tiền xử lý ảnh và báo cáo phiên thu
+│   ├── notebooks/                  Notebook đánh giá (model_eval, postprocessing_eval) và scripts/
+│   ├── data/                       Dữ liệu thô (.h5), dữ liệu đã xử lý (trials.csv, windows.csv, .npy)
+│   └── outputs/                    Checkpoint, log huấn luyện và kết quả replay hậu xử lý
+├── raspberry_pi/                   Phân hệ triển khai thời gian thực trên Raspberry Pi
+│   ├── README.md                   Tài liệu kỹ thuật phân hệ Raspberry Pi và IoT
+│   ├── requirements.txt            Thư viện Python cho Raspberry Pi OS 64-bit
+│   ├── src/                        Runtime 3 core: sensor/, model/, alert/, tools/, config.py, main.py
+│   ├── models/                     Checkpoint triển khai (.pt) và policy JSON đi kèm
+│   ├── recordings/                 Nhãn thực tế (labels.json) và bản ghi phiên chạy thử
+│   ├── deploy/                     Mẫu systemd service và file biến môi trường
+│   └── tests/                      Unit test hồi quy cho runtime và IoT
+├── mobile_app/                     Phân hệ ứng dụng giám sát di động
+│   ├── README.md                   Tài liệu kỹ thuật phân hệ Mobile App
+│   └── FallDetectApp/              Mã nguồn React Native, tài liệu giao thức (docs/) và test Jest
+└── docs/                           Ghi chú làm việc nội bộ
 ```
 
-Sau khi pull, chạy từ repository root. Dataset đã có `windows.csv` và các ảnh `.npy`
-đầu vào. Lần đầu train, TorchVision tải trọng số ImageNet nếu cache chưa có.
+## Kiểm thử tổng thể
+
+Chạy kiểm thử tự động từ thư mục gốc repository (không yêu cầu phần cứng radar, GPIO hoặc modem SIM):
 
 ```bash
-python ai/notebooks/scripts/train_model.py --device cuda --split loso --unfreeze-last 19 --out-name loso_p6_full --seeds 0
-```
-
-Lệnh này tạo split mới với 6 fold và chạy cả `baseline` lẫn `radar_specaug`.
-`--device cuda` yêu cầu PyTorch nhận GPU trước khi bắt đầu.
-
-## Raspberry Pi
-
-Từ thư mục `raspberry_pi/`, cài `requirements.txt` rồi chạy:
-
-```bash
-python -m src.main --radar --port /dev/ttyUSB0 --multiprocess --gpio --leds --mqtt
-```
-
-Model mặc định là `models/mobilenet_v2_radar_final.pt` cùng `.policy.json`.
-Với checkpoint mới từ `--final`, cần policy chọn trên validation ở đúng nhịp Pi
-hoặc truyền cặp đã chọn qua `--threshold` và `--consecutive` khi replay.
-GPIO, MQTT và SMS/gọi SIM chỉ bật bằng các cờ tương ứng. Không có cờ phần cứng/mạng
-thì replay chỉ dùng console. Runtime đã có heartbeat, cảnh báo QoS 1 và dự phòng
-A7680C khi MQTT chưa xác nhận. Cấu trúc IoT, cách chạy và các bước **nghiệm thu
-Pi thật còn chờ phần cứng** được ghi trong [README của Pi](raspberry_pi/README.md).
-
-## Kiểm tra
-
-```bash
+# 1. Unit test runtime và IoT phía Raspberry Pi (dùng backend giả và MQTT TCP loopback)
 python -m unittest discover -s raspberry_pi/tests -v
+
+# 2. Replay kiểm chứng độ khớp DSP giữa ai/ và raspberry_pi/ (yêu cầu dữ liệu trong ai/data/)
 python -m raspberry_pi.src.tools.replay --all
 ```
 
-Lệnh replay cần dữ liệu gốc và ảnh NPY trong `ai/data/`; không cần phần cứng.
-Các test runtime gồm backend giả và MQTT TCP loopback bằng Paho thật; không xác
-nhận GPIO/SMS/cuộc gọi thật. App có test giao thức không cần dependencies React
-Native: chạy `npm run test:iot` trong `mobile_app/FallDetectApp/` với Node >=22.11.
+Kiểm thử ứng dụng React Native (chạy tại `mobile_app/FallDetectApp/`, yêu cầu Node.js `>= 22.11.0`):
 
-## Nội dung đưa lên Git
+```bash
+npm test
+npm run lint
+```
 
-Source, notebook, metadata, log và các dataset/checkpoint đã được theo dõi được
-giữ lại để các máy có thể xem và tái lập kết quả. Vì vậy repository hiện còn lớn;
-`.gitignore` không tự bỏ theo dõi những model/dữ liệu đã commit từ trước.
+## Quy ước Git và giới hạn hiện tại
 
-Cache, ảnh báo cáo mới sinh, bản ghi Pi, cấu hình cá nhân, `.env` và khóa riêng
-được bỏ qua. Không thêm thủ công cache bằng `git add -f`. Giữ cả model final và
-policy JSON đi kèm trong cùng commit khi cập nhật model triển khai.
-
-Các kết quả hiện có là đánh giá nghiên cứu trên trial ngắn; chưa xác nhận độ ổn
-định chạy dài hoặc tỷ lệ cảnh báo sai theo giờ trên Pi thực tế.
+- **Đồng bộ DSP và model:** Các hàm DSP trong [ai/src/signal_processing.py](ai/src/signal_processing.py) phải khớp về mặt toán học với [raspberry_pi/src/sensor/dsp.py](raspberry_pi/src/sensor/dsp.py) và [raspberry_pi/src/model/spectrogram.py](raspberry_pi/src/model/spectrogram.py). Khi sửa bất kỳ bước tiền xử lý nào, cần cập nhật cả hai phía và xác nhận lại bằng `python -m raspberry_pi.src.tools.replay --all`. Khi cập nhật model triển khai trên Pi, luôn giữ cặp file `.pt` và `.policy.json` đi kèm.
+- **Tệp bỏ qua trong `.gitignore`:** Repository không theo dõi cache notebook, hình ảnh PNG báo cáo sinh lại, `ai/data/processed_live*/`, bản ghi chưa gán nhãn (`thu1`–`thu5`), `_training_windows/`, mã nguồn đối chiếu cũ `raspberry_pi/code_IOT/`, `raspberry_pi/outputs/`, file cấu hình cá nhân (`.env`, khóa bí mật, `CLAUDE.md`, `AGENTS.md`). Không dùng `git add -f` để đưa cache hoặc khóa riêng lên Git.
+- **Giới hạn hiện tại:** Các chỉ số đánh giá chính trong `ai/` được tính trên tập dữ liệu nghiên cứu ngắn hạn gồm 7 người (`679 trial / 4392 window`, trong đó 3202 window `selected=1`). Bản checkpoint triển khai `mobilenet_v2_radar_live_v3.pt` (`0.6 / K=3 / cooldown=3.0 s`) đã vượt qua các bài kiểm thử phần mềm và replay offline, nhưng độ ổn định chạy liên tục dài ngày và tỷ lệ báo nhầm theo giờ trên phần cứng Raspberry Pi, XM125 và SIM A7680C thật vẫn cần được nghiệm thu trực tiếp ngoài thực địa.
