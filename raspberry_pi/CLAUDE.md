@@ -65,6 +65,12 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 
 ## Nhật ký các cuộc trò chuyện
 
+### 2026-12-08 — Pull `raspberry_pi/` (b10f794 → c42a8e4) + copy `_live_v2`/`_live_v3` vào `models/`
+
+**Yêu cầu:** pull cập nhật chỉ thư mục `raspberry_pi` (sparse như cũ), copy 2 model mới từ `ai/outputs/checkpoints` sang `models/`, dùng `_live_v3`. `git pull --ff-only` (sparse vẫn chỉ `raspberry_pi`; `ai/`, `mobile_app/` không checkout). Upstream đã đổi `models/..._live.pt` → `_live_v3.pt` (+ `.policy.json`) và xóa `mobilenet_v2_radar_final.policy.json` → sao lưu `_live.pt` trước pull rồi trả lại; `_live_v2.pt` lấy bằng `git show origin/main:ai/outputs/checkpoints/...`. `_live_v3.pt` trùng sha256 bản trong `ai/` (f3854a30…). `_live.pt`, `_live_v2.pt` đã commit + push vào `models/` làm backup (blob đã có trong lịch sử git nên không tăng dung lượng repo). Config sau pull: `_live_v3`, 0.6 / K=3 / cd 3.0, `PRE_ALARM_SECONDS=10`.
+**Kiểm tra:** `tests/` 95/96 — lỗi `test_policy_and_model_paths_survive_package_move` (có sẵn từ upstream: test cần `..._final.policy.json` đã bị xóa), chưa sửa. Phát lại tập test (không có trong train v3): ngã 14-32-51 báo 54.9 + 144.4 s, 17-12-14 báo 44.4 s (3/3); báo nhầm 17-19-58 (36.4 s), 17-42-56_kote (31.4, 126.9 s; `_live` báo 3 lần); 16-56-37 không báo. Chưa thử radar thật.
+**Còn dở:** thư mục `2026-12-01_22-52-16` đã bị đổi tên thành `_kote` trên máy (npy giống hệt, chưa commit) nhưng `labels.json`/train v3 dùng tên gốc → nên trả về tên gốc.
+
 ### 2026-12-04 — Thêm cảnh báo 2 giai đoạn `PRE_ALARM_SECONDS = 10.0 s` (hủy cục bộ không báo lên app)
 
 **Yêu cầu:** Bổ sung đếm ngược pre-alarm `10 s` khi phát hiện ngã (giữ nguyên kiểu còi): bật còi tại chỗ ngay, nếu nhấn nút tắt `BCM16` (hoặc phím `s`) trong `10 s` thì hủy cục bộ không gửi MQTT/FCM/SIM; hết `10 s` mới báo lên app/SIM.
