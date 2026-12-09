@@ -1,7 +1,7 @@
 """
 Vẽ 1 bản ghi: phổ micro-Doppler (trục vận tốc m/s thật) + P(fall) từng window + các lần báo động.
 main.py --record tự gọi sau khi ghi (cần matplotlib, tùy chọn); vẽ lại bản ghi cũ:
-  python plot_recording.py thu1 [--threshold 0.3]
+  python plot_recording.py thu1 [--threshold 0.6]
 Bản ghi nằm ở raspberry_pi/recordings/<tên>/<tên>.npy (+ .csv do main.py ghi) -> ghi ra <tên>.png cùng thư mục.
 """
 import sys
@@ -17,6 +17,7 @@ if __package__ in (None, ""):
 
 import numpy as np
 
+from .. import config
 from ..sensor.dsp import FRAME_RATE, ColumnExtractor, velocity_axis
 from ..sensor.sources import RECORDINGS
 from ..model.spectrogram import WINDOW_SIZE
@@ -24,7 +25,9 @@ from ..model.spectrogram import WINDOW_SIZE
 CHUNK_SEC = 50   # ~50 s một cặp ô (phổ + P) xếp dọc để đọc được bản ghi dài (chia đều, không để đoạn lẻ)
 
 
-def plot_recording(npy_path: Path, png_path: Path, threshold: float = 0.3):
+def plot_recording(npy_path: Path, png_path: Path, threshold: float = None):
+    if threshold is None:
+        threshold = config.FALL_THRESHOLD if config.FALL_THRESHOLD is not None else 0.6
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -80,7 +83,8 @@ def plot_recording(npy_path: Path, png_path: Path, threshold: float = 0.3):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("name", help="tên bản ghi (thư mục trong recordings/)")
-    parser.add_argument("--threshold", type=float, default=0.3)
+    parser.add_argument("--threshold", type=float, default=None,
+                        help="Ngưỡng vẽ đường đứt (mặc định theo config.FALL_THRESHOLD)")
     args = parser.parse_args()
     folder = RECORDINGS / args.name
     plot_recording(folder / f"{args.name}.npy", folder / f"{args.name}.png", args.threshold)

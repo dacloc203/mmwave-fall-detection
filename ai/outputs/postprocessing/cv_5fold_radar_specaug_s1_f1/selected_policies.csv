@@ -1,0 +1,6 @@
+seed,fold,method,threshold_on,consecutive,threshold_off,release_sec,merge_gap_sec,cooldown_sec
+1,0,optimized,0.25415942817926407,4,,0.0,0.0,0.0
+1,1,optimized,0.7993190586566925,3,,0.0,0.0,0.0
+1,2,optimized,0.21241863071918488,3,,0.0,0.0,0.0
+1,3,optimized,0.37645502388477325,5,,0.0,0.0,0.0
+1,4,optimized,0.9437740445137024,1,,0.0,0.0,0.0

@@ -2,7 +2,7 @@
 
 # Phân hệ AI Xử lý tín hiệu và huấn luyện mô hình
 
-Phân hệ `ai/` chịu trách nhiệm thu thập dữ liệu I/Q từ cảm biến radar XM125, chuyển đổi tín hiệu thành ảnh spectrogram micro-Doppler, chọn cửa sổ huấn luyện, huấn luyện mạng MobileNetV2 với kỹ thuật tăng cường dữ liệu `RadarSpecAugment`, đánh giá chéo theo người (LOSO) hoặc theo phiên (CV), và xác định bộ tham số hậu xử lý phục vụ triển khai trên Raspberry Pi.
+Phân hệ `ai/` chịu trách nhiệm thu thập dữ liệu I/Q từ cảm biến radar XM125, chuyển đổi tín hiệu thành ảnh spectrogram micro-Doppler, chọn cửa sổ huấn luyện, huấn luyện mạng MobileNetV2 với kỹ thuật tăng cường dữ liệu `RadarSpecAugment`, đánh giá chéo 5-fold theo trial (CV), và xác định bộ tham số hậu xử lý phục vụ triển khai trên Raspberry Pi.
 
 ## Mục lục
 
@@ -27,7 +27,7 @@ ai/
 │   ├── window_selection.py         Bước 2: lọc cửa sổ theo PBC + override tay -> cập nhật cột selected
 │   └── session_report.py           Tạo báo cáo chất lượng phiên thu dữ liệu
 ├── notebooks/
-│   ├── model_eval.ipynb            Đánh giá CNN ở mức cửa sổ (Ablation, LOSO vs CV, ROC/PR, Confusion Matrix)
+│   ├── model_eval.ipynb            Đánh giá CNN ở mức cửa sổ trên 5-fold CV (Ablation, ROC/PR, Confusion Matrix, phân tích lỗi theo động tác)
 │   ├── postprocessing_eval.ipynb   Đánh giá luật cảnh báo mức trial ở bước trượt 0.5 s của Pi
 │   └── scripts/
 │       ├── train_model.py          Huấn luyện MobileNetV2 (CV / LOSO / --final)
@@ -36,7 +36,7 @@ ai/
 │       ├── radar_augmentation.py   RadarSpecAugment (time shift, frequency disturbance, frequency shift)
 │       ├── postprocessing.py       Tìm cặp threshold/consecutive trên tập validation và chấm trial
 │       ├── deployment_eval.py      Replay ở nhịp 0.5 s sử dụng DSP/policy của raspberry_pi/
-│       └── build_live_dataset.py   Gộp tập chuẩn p1–p7 với cửa sổ thực tế xuất từ Pi
+│       └── build_live_dataset.py   Gộp tập chuẩn p1–p7 (3 người / 7 phiên thu) với cửa sổ thực tế xuất từ Pi
 ├── data/
 │   ├── raw/                        Dữ liệu thô theo từng người (person_<id>/<trial>.h5 + metadata.csv)
 │   └── processed/                  dataset.json, trials.csv, windows.csv, exclude.csv, window_overrides.csv
@@ -116,16 +116,13 @@ python ai/src/image_preprocessing.py
 python ai/src/window_selection.py
 ```
 
-### Bước 2 Huấn luyện đánh giá LOSO và CV
+### Bước 2 Huấn luyện đánh giá 5-fold CV
 
 Cấu hình chuẩn sử dụng MobileNetV2 (khởi tạo trọng số ImageNet), hàm tối ưu AdamW (`lr=1e-4`, `weight_decay=1e-4`, `batch_size=32`, tối đa `40` epoch, early stopping `patience=8` trên 20% validation theo trial). Hai cấu hình so sánh là `baseline` (không augmentation) và `radar_specaug` (`RadarSpecAugment` trên lưới `64×64`: time shift tối đa 0.5 s giữ nguyên vùng ngã PBC, frequency disturbance và frequency shift).
 
 ```bash
-# Đánh giá Leave-One-Subject-Out (LOSO) 7 người, fine-tune toàn bộ 19 block MobileNetV2, 3 seed
-python ai/notebooks/scripts/train_model.py --device cuda --split loso --unfreeze-last 19 --out-name loso_p7_full --seeds 0 1 2
-
-# Đánh giá Cross-Validation 5 fold
-python ai/notebooks/scripts/train_model.py --device cuda --split cv --unfreeze-last 19 --out-name cv_p7_full --seeds 0 1 2
+# Đánh giá Cross-Validation 5 fold (3 người / 7 phiên thu, fine-tune toàn bộ 19 block MobileNetV2, 3 seed)
+python ai/notebooks/scripts/train_model.py --device cuda --split cv --unfreeze-last 19 --out-name cv_5fold --seeds 0 1 2
 ```
 
 Khi thay đổi cách chia dữ liệu hoặc cấu hình thử nghiệm, luôn truyền tên thư mục mới qua `--out-name` để không ghi đè log cũ.
@@ -149,7 +146,7 @@ Toàn bộ cửa sổ `_live_` được giữ trong tập train; tập validatio
 
 ## Đánh giá và hậu xử lý
 
-- **Đánh giá mức cửa sổ ([notebooks/model_eval.ipynb](notebooks/model_eval.ipynb)):** Tổng hợp kết quả trên tập dữ liệu 7 người (`679 trial`, `3202 cửa sổ` có `selected=1`, tỷ lệ `31.2%` ngã) qua 3 seed `0, 1, 2` cho cả `loso_p7_full` và `cv_p7_full`. Bao gồm bảng ablation `baseline` so với `radar_specaug` (kiểm định Wilcoxon), so sánh LOSO và CV, đường cong ROC/PR kèm độ lệch chuẩn ± 1 SD theo người, ma trận nhầm lẫn trên `seed 1`, và phân tích tỷ lệ lỗi theo từng nhóm `activity_type`. Kết quả thực nghiệm ghi nhận Macro LOSO của `radar_specaug` tại ngưỡng `0.5` đạt `F1 = 0.8890 ± 0.0571`, `ROC-AUC = 0.9771 ± 0.0204`, `AP = 0.9607 ± 0.0287`.
-- **Replay và chọn luật hậu xử lý ([notebooks/postprocessing_eval.ipynb](notebooks/postprocessing_eval.ipynb)):** Kết hợp với [deployment_eval.py](notebooks/scripts/deployment_eval.py) để chạy replay toàn bộ trial ở đúng nhịp trượt `0.5 s` của Raspberry Pi (dùng chung code DSP và `EventAlarm` của `raspberry_pi/`). Mỗi fold tìm cặp tham số `(threshold, consecutive, cooldown_sec)` trên tập validation rồi khóa cố định khi chấm điểm trên tập test. Các kết quả replay lưu tại `ai/outputs/postprocessing/`.
+- **Đánh giá mức cửa sổ ([notebooks/model_eval.ipynb](notebooks/model_eval.ipynb)):** Tổng hợp kết quả trên tập dữ liệu 3 người qua 7 phiên thu (`679 trial`, `3202 cửa sổ` có `selected=1`, tỷ lệ `31.2%` ngã) qua 3 seed `0, 1, 2` trên `cv_5fold`. Bao gồm kiểm tra hội tụ, bảng ablation `baseline` so với `radar_specaug` (Macro 5-fold và Pooled 3 seed), đường cong ROC/PR kèm độ lệch chuẩn ± 1 SD theo fold, bảng kết quả 5 fold và ma trận nhầm lẫn trên `seed 1`, phân tích lỗi theo từng nhóm `activity_type` và giới hạn. Kết quả thực nghiệm của `radar_specaug` tại ngưỡng `0.5` đạt Macro 5-fold `F1 = 0.9191 ± 0.0354`, `ROC-AUC = 0.9843 ± 0.0106`, `AP = 0.9716 ± 0.0169`; Pooled 3 seed `F1 = 0.9184 ± 0.0072`.
+- **Replay và chọn luật hậu xử lý ([notebooks/postprocessing_eval.ipynb](notebooks/postprocessing_eval.ipynb)):** Kết hợp với [deployment_eval.py](notebooks/scripts/deployment_eval.py) để chạy replay toàn bộ trial `cv_5fold` ở đúng nhịp trượt `0.5 s` của Raspberry Pi (dùng chung code DSP và `EventAlarm` của `raspberry_pi/`). Mỗi fold khóa cặp tham số `(threshold, consecutive, cooldown_sec)` theo `trial_f1` trên tập validation rồi chấm điểm trên tập test (cache tại `ai/outputs/postprocessing/cv_5fold_radar_specaug_s1_f1/`). Trên `seed 1`, hậu xử lý `trial_f1` đạt `Event Recall = 0.8986` (`328/365`), `Event F1 = 0.9213`, giảm báo nhầm từ `52/314` (`81` lần) ở `0.5 / K=1` xuống `19/314` (`23` lần), độ trễ trung vị `2.6 s`.
 
 Sau khi chọn được checkpoint và tệp `.policy.json`, sao chép cả hai tệp vào `raspberry_pi/models/` và cấu hình tại `raspberry_pi/src/config.py` theo hướng dẫn ở [phân hệ Raspberry Pi](../raspberry_pi/README.md).

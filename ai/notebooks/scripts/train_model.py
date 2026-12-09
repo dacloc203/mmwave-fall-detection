@@ -123,9 +123,11 @@ def compute_sample_weights(frame: pd.DataFrame, live_weight: float) -> np.ndarra
 def run_epoch(model, loader, criterion, optimizer=None):
     training = optimizer is not None
     model.train(training)
-    if training and not any(p.requires_grad for p in model.features.parameters()):
-        # Classifier-only: giữ cả running mean/variance của BatchNorm trong backbone.
-        model.features.eval()
+    if training:
+        # Khóa cả running mean/variance của BatchNorm trong mọi block bị đóng băng (u0 và partial fine-tuning).
+        for block in model.features:
+            if not any(p.requires_grad for p in block.parameters()):
+                block.eval()
     total_loss, total_weight, labels, probs = 0.0, 0.0, [], []
     for batch in loader:
         if len(batch) == 3:
