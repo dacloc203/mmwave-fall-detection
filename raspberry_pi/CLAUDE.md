@@ -65,11 +65,103 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 
 ## Nhật ký các cuộc trò chuyện
 
+### 2026-12-10 — Thêm Gianoglio et al. (2023) vào `docs/REFERENCES.md` và tích hợp Grad-CAM++ vào `model_eval.ipynb`
+
+**Yêu cầu:** Đồng bộ `docs/REFERENCES.md` theo 27 PDF hiện có (thêm `gianoglio2023onedge`, `chattopadhyay2018gradcampp`; gỡ `park2019specaugment`, `guendel2019radar`; phân nhóm Tra cứu nhanh), đồng thời tích hợp Grad-CAM++ vào `ai/notebooks/model_eval.ipynb` để kiểm chứng vùng chú ý của MobileNetV2 và giả thuyết học tắt trên bản ghi thực tế Raspberry Pi.
+**Thay đổi:**
+- `docs/REFERENCES.md`: cập nhật đủ 27 tài liệu khoa học (8 bảng tra cứu nhanh theo nhóm, đổi mục 5 thành Deep Learning, thêm `gianoglio2023onedge` vào mục 7 và cập nhật `chattopadhyay2018gradcampp`).
+- `ai/notebooks/model_eval.ipynb`: chèn Mục 6 Grad-CAM++ (Chattopadhyay et al., 2018; Gianoglio et al., 2023) gồm định lượng vùng chú ý trên 917 cửa sổ TP, lưới đối chiếu 4 ca `TP/FN/FP/TN` và đối chiếu model lab (`mobilenet_v2_radar.pt`) với `mobilenet_v2_radar_live_v3.pt` trên 4 bản ghi Pi; đánh số mục giới hạn thành Mục 7.
+- `raspberry_pi/CLAUDE.md`: cập nhật nhật ký phiên.
+**Kiểm tra:** Chạy in-process toàn bộ `8/8` code cell của `ai/notebooks/model_eval.ipynb`: **đạt trong 103,94 s, 0 lỗi**, lưu sẵn bảng và `6` hình PNG inline (917 cửa sổ TP: đoạn ngã PBC 33,8% thời lượng chiếm 60,5% chú ý / mật độ 1,91× / đỉnh 87,0%; 1,0 s ngay sau PBC chiếm 25,2% / mật độ 1,68× so với 7,0% / 0,25× trước ngã; trên 4 bản ghi Pi, `live_v3` giảm `P(fall)` từ `0,949–0,994` xuống `0,000–0,008` ở 2 ca đi chậm/nhặt đồ rời vùng quét nhưng ca đi nhanh `2,5 m/s` rời vùng vẫn ở `0,994`). Kiểm đếm `docs/REFERENCES.md` đủ 27 mục và 27 khối BibTeX. Chưa thử trên phần cứng Pi/radar thật.
+**Còn dở:** Chưa xóa `docs/meeting_node.md` (chờ xác nhận); `guendel2019radar` vẫn trích trong `ai/src/pbc.py`; chưa commit/push.
+
+### 2026-12-09 — Làm gọn và chỉnh chu `docs/REFERENCES.md` cho GitHub
+
+**Yêu cầu:** Không đẩy toàn bộ PDF/bản thảo trong `docs/` lên GitHub; tạo và chỉnh chu `docs/REFERENCES.md` (bỏ ghi chú nháp, đường dẫn cục bộ, mục tài liệu lưu cục bộ và hướng dẫn copy Word), cập nhật theo file vừa xóa ở `docs/survey/`, đồng thời hỏi ý kiến về `docs/meeting_node.md`.
+**Thay đổi:**
+- `docs/REFERENCES.md`: giữ gọn 27 tài liệu khoa học (bảng tra cứu nhanh, trích dẫn, liên kết DOI/arXiv, ghi chú áp dụng trong dự án và khối BibTeX), loại bỏ toàn bộ đường dẫn cục bộ, ghi chú nháp cá nhân, tham chiếu chương luận văn và mục tài liệu nội bộ cuối file.
+- `.gitignore`: giữ quy tắc `docs/*` kèm ngoại lệ `!docs/REFERENCES.md` và `!docs/meeting_node.md`.
+- `raspberry_pi/CLAUDE.md`: cập nhật nhật ký phiên.
+- `C:\Users\HP\.gemini\config\AGENTS.md`: cập nhật quy tắc toàn máy qua `/learn` để hạn chế dấu backtick (chữ vàng), liên kết tệp lặp lại (chữ xanh) và ưu tiên văn bản thường.
+**Kiểm tra:** Chạy `Select-String` trên `docs/REFERENCES.md` (0 dòng khớp từ khóa nháp/cục bộ); kiểm tra đĩa xác nhận `docs/survey/` vẫn còn đủ 2 file (`2312.04037v1.pdf`, `SPIE_SUBMITTED-RG.pdf`) còn `docs/pbc/2001.01556v2.pdf` đã bị xóa, và `docs/meeting_node.md` là file rỗng 0 byte từ commit `861fb96`. Không sửa mã nguồn runtime hay chạy test phần cứng Raspberry Pi/radar.
+**Còn dở:** Chờ người dùng xác nhận có bỏ `guendel2019radar` (hay file nào ở `survey`) khỏi `docs/REFERENCES.md` và có xóa `docs/meeting_node.md` không; chưa commit/push.
+
 ### 2026-12-08 — Pull `raspberry_pi/` (b10f794 → c42a8e4) + copy `_live_v2`/`_live_v3` vào `models/`
 
 **Yêu cầu:** pull cập nhật chỉ thư mục `raspberry_pi` (sparse như cũ), copy 2 model mới từ `ai/outputs/checkpoints` sang `models/`, dùng `_live_v3`. `git pull --ff-only` (sparse vẫn chỉ `raspberry_pi`; `ai/`, `mobile_app/` không checkout). Upstream đã đổi `models/..._live.pt` → `_live_v3.pt` (+ `.policy.json`) và xóa `mobilenet_v2_radar_final.policy.json` → sao lưu `_live.pt` trước pull rồi trả lại; `_live_v2.pt` lấy bằng `git show origin/main:ai/outputs/checkpoints/...`. `_live_v3.pt` trùng sha256 bản trong `ai/` (f3854a30…). `_live.pt`, `_live_v2.pt` đã commit + push vào `models/` làm backup (blob đã có trong lịch sử git nên không tăng dung lượng repo). Config sau pull: `_live_v3`, 0.6 / K=3 / cd 3.0, `PRE_ALARM_SECONDS=10`.
 **Kiểm tra:** `tests/` 95/96 — lỗi `test_policy_and_model_paths_survive_package_move` (có sẵn từ upstream: test cần `..._final.policy.json` đã bị xóa), chưa sửa. Phát lại tập test (không có trong train v3): ngã 14-32-51 báo 54.9 + 144.4 s, 17-12-14 báo 44.4 s (3/3); báo nhầm 17-19-58 (36.4 s), 17-42-56_kote (31.4, 126.9 s; `_live` báo 3 lần); 16-56-37 không báo. Chưa thử radar thật.
 **Còn dở:** thư mục `2026-12-01_22-52-16` đã bị đổi tên thành `_kote` trên máy (npy giống hệt, chưa commit) nhưng `labels.json`/train v3 dùng tên gốc → nên trả về tên gốc.
+
+### 2026-12-07 — Đồng bộ `CLAUDE.md`, `ai/README.md` và `README.md` sang 5-fold CV (3 người / 7 phiên thu)
+
+**Yêu cầu:** Rà soát và đồng bộ tài liệu dự án theo thay đổi mới nhất của hai notebook đánh giá (`cv_5fold` trên 3 người / 7 phiên thu, bỏ đánh giá LOSO khỏi quy trình chính).
+**Thay đổi:**
+- `CLAUDE.md`, `ai/README.md`, `README.md`: đổi mô tả từ `7 người` và `LOSO` sang **3 người qua 7 phiên thu** (`S1={1,6}`, `S2={2,4,7}`, `S3={3,5}`), cập nhật lệnh và số liệu đánh giá `cv_5fold` theo `model_eval.ipynb` và `postprocessing_eval.ipynb`.
+- `raspberry_pi/CLAUDE.md`: thêm nhật ký phiên.
+**Kiểm tra:** Chạy `Select-String` rà soát `CLAUDE.md`, `ai/README.md`, `README.md` xác nhận không còn tham chiếu `loso_p7`, `7 người`, `Macro LOSO`, `LOSO vs CV`, `LOSO/CV`. Không sửa mã nguồn runtime hay chạy test phần cứng Raspberry Pi/radar.
+**Còn dở:** Chờ thực nghiệm Chương 4 trên người thứ 4 với Raspberry Pi + XM125 thật; chưa commit/push.
+
+### 2026-12-07 — Khôi phục mốc đối chiếu `0,55` cho model cũ và dọn mặc định `0,3` trong `plot_recording.py`
+
+**Yêu cầu:** Xóa `mobilenet_v2_radar.policy.json` để trả model cũ về đúng trạng thái lịch sử (`0,55 / K=3` khớp `HARD_NEGATIVE_P = 0.55` trong `export_windows.py`), đồng thời rà soát dọn sạch các giá trị `0,3` / `0,7` còn sót.
+**Thay đổi:**
+- Xóa `raspberry_pi/models/mobilenet_v2_radar.policy.json`.
+- `raspberry_pi/src/tools/plot_recording.py`: đổi ngưỡng mặc định khi vẽ từ `0.3` sang đọc `config.FALL_THRESHOLD` (`0.6`).
+- `raspberry_pi/CLAUDE.md`: cập nhật nhật ký phiên.
+**Kiểm tra:**
+- `Select-String` trên `raspberry_pi/src/` và `models/*.json` xác nhận không còn `0,3` hay `0,7` trong mã nguồn (chỉ còn mảng `selection_grid` `0.2..0.8` trong `mobilenet_v2_radar_live_v3.policy.json`); `python -m raspberry_pi.src.tools.plot_recording --help` chạy bình thường.
+- Unit test 6 file (`test_runtime`, `test_export_windows`, `test_delivery`, `test_hardware_check`, `test_iot_core2`, `test_sim`): **90/91 đạt** (1 lỗi có sẵn tại `test_policy_and_model_paths_survive_package_move` do thiếu `mobilenet_v2_radar_final.policy.json`). Chưa thử trên Pi/radar thật.
+**Còn dở:** Chờ thực nghiệm `live_v3` (`0,6 / K=3 / 3,0 s`) và kiểm thử người thứ 4 trên Raspberry Pi + XM125 thật; chưa commit/push.
+
+### 2026-12-07 — Đồng bộ `postprocessing_eval.ipynb` sang `cv_5fold` (đánh giá mức sự kiện offline)
+
+**Yêu cầu:** Điều chỉnh `ai/notebooks/postprocessing_eval.ipynb` đồng bộ với `model_eval.ipynb` (`cv_5fold`, 3 người / 7 phiên thu), tham khảo đánh giá 2 tầng của Yang et al. (2026) và Oh et al. (2026), bỏ tham số model final `live_v3` ra khỏi notebook đánh giá offline.
+**Thay đổi:**
+- `ai/notebooks/postprocessing_eval.ipynb`: viết lại `10` cell (`5` markdown + `5` code), bỏ `loso_p7_full` và bỏ `PI_POLICY` (`0,6 / K=3`), gồm 4 mục: (1) tổng hợp 3 seed mức trial (`baseline` vs `radar_specaug`); (2) replay nhịp `0,5 s` (`seed 1`) và quét `(ngưỡng, K)` trên `val`; (3) đối chiếu không hậu xử lý (`0,5 / K=1`) với `trial_f1` khóa từ `val`; (4) bảng chi tiết 5 fold theo `trial_f1` + giới hạn.
+- Lưu cache replay `ai/outputs/postprocessing/cv_5fold_radar_specaug_s1_f1/` (`11 423` cửa sổ test ở nhịp `0,5 s`).
+- `raspberry_pi/CLAUDE.md`: cập nhật nhật ký phiên.
+**Kiểm tra:** Chạy in-process toàn bộ `5/5` code cell của `ai/notebooks/postprocessing_eval.ipynb`: **đạt trong 37,39 s, 0 cảnh báo**, lưu sẵn bảng và `2` đồ thị PNG inline. Ở nhịp `0,5 s` (`seed 1`), hậu xử lý `trial_f1` đạt `Event Recall = 0,8986` (`328/365`), `Event F1 = 0,9213`, giảm báo nhầm từ `52/314` (`81` lần) ở `0,5 / K=1` xuống `19/314` (`23` lần), độ trễ trung vị `2,6 s`. Chưa thử trên phần cứng Raspberry Pi/radar thật.
+**Còn dở:** Chờ người dùng chạy thêm `cv_5fold_u0/u5/u8` trên GPU và thực nghiệm Chương 4 trên người thứ 4; chưa commit/push.
+
+### 2026-12-06 — Khóa thống kê `BatchNorm` cho mọi block đóng băng trong `train_model.py`
+
+**Yêu cầu:** Sửa `train_model.py` để giữ cố định thống kê `BatchNorm` (`running_mean`, `running_var`) ở các block bị đóng băng khi fine-tuning một phần (`u5`, `u8`).
+**Thay đổi:**
+- `ai/notebooks/scripts/train_model.py` (`run_epoch`): chuyển logic đặt `.eval()` từ toàn bộ `model.features` (chỉ chạy ở `u0`) sang từng `block` trong `model.features` khi mọi tham số của block có `requires_grad = False`.
+- `raspberry_pi/CLAUDE.md`: thêm nhật ký phiên.
+**Kiểm tra:** Chạy kiểm chứng `run_epoch()` trên CPU (`weights=None`, 1 batch giả) qua 4 mốc `u=0, 5, 8, 19`: đạt — số block `.eval()`/`.train()` khớp đúng (`19/0`, `14/5`, `11/8`, `0/19`); `running_mean`/`running_var` tại `features[0]` không đổi (`0,00e+00`) ở `u=0, 5, 8` và có cập nhật ở `u=19`, còn `features[18]` chỉ cố định ở `u=0` và cập nhật ở `u=5, 8, 19`. Chưa chạy huấn luyện `cv_5fold_u0/u5/u8` trên GPU và chưa thử trên phần cứng Raspberry Pi/radar thật.
+**Còn dở:** Chờ người dùng chạy GPU 3 lệnh `cv_5fold_u0`, `cv_5fold_u5`, `cv_5fold_u8` (`--split-file ai/outputs/logs/cv_5fold/split.csv`); chưa commit/push.
+
+### 2026-12-06 — Đổi tên `cv_p7_full` → `cv_5fold` và cập nhật `model_eval.ipynb` sang 5-fold CV
+
+**Yêu cầu:** Xác minh ánh xạ 7 bộ về 3 người thật (`S1={1,6}`, `S2={2,4,7}`, `S3={3,5}`), chốt dùng CV 5-fold (`cv_5fold`) làm đánh giá chính trong `model_eval.ipynb` (bỏ LOSO), đổi tên `cv_p7_full` → `cv_5fold`.
+**Thay đổi:**
+- Đổi tên `ai/outputs/logs/cv_p7_full` → `ai/outputs/logs/cv_5fold` (`28` file) và `ai/outputs/checkpoints/cv_p7_full` → `ai/outputs/checkpoints/cv_5fold` (`30` file `.pt`).
+- `ai/notebooks/postprocessing_eval.ipynb`, `CLAUDE.md`, `ai/README.md`: đổi tham chiếu `cv_p7_full` thành `cv_5fold`.
+- `ai/notebooks/model_eval.ipynb`: viết lại `13` cell chỉ đánh giá `cv_5fold` (`baseline` vs `radar_specaug`, 3 seed `0, 1, 2`), bỏ LOSO và Wilcoxon, ghi rõ bộ dữ liệu thu từ 3 người / 7 phiên thu (`679` trial / `3 202` cửa sổ).
+**Kiểm tra:**
+- `Select-String` toàn repo xác nhận không còn tham chiếu `cv_p7_full` sót trong `.py`, `.ipynb`, `.md`.
+- Chạy in-process toàn bộ `6/6` code cell của `ai/notebooks/model_eval.ipynb`: **đạt trong 9,16 s, 0 cảnh báo**, lưu sẵn bảng và `4` hình PNG inline (`radar_specaug` Macro 5-fold: `F1 = 0,9191 ± 0,0354`, `ROC-AUC = 0,9843 ± 0,0106`, `AP = 0,9716 ± 0,0169`; Pooled 3 seed: `F1 = 0,9184 ± 0,0072`). Chưa thử trên phần cứng Raspberry Pi/radar thật.
+**Còn dở:** Chờ thực nghiệm Chương 4 trên người thứ 4 (chưa nằm trong tập train) với Raspberry Pi + XM125; chưa commit/push.
+
+### 2026-12-05 — Bổ sung quy tắc văn phong và trình bày vào `AGENTS.md` (repo + toàn máy)
+
+**Yêu cầu:** Rà soát mục lục Chương 1–4 báo cáo đồ án đối chiếu với mã nguồn và 7 tài liệu PDF tham khảo (5 bài báo + 2 báo cáo KLTN khóa trước); lưu quy tắc văn phong khách quan, trực diện, kết hợp văn xuôi và bảng đối chiếu qua `/learn`.
+**Thay đổi:**
+- `AGENTS.md`: cập nhật mục `## 3. Văn phong và nguyên tắc trả lời` (thêm 3 quy tắc mở đầu trực diện, trình bày linh hoạt văn xuôi/bảng và phân tách phạm vi kiểm chứng).
+- `C:\Users\HP\.gemini\config\AGENTS.md`: tạo và đồng bộ đầy đủ 6 quy tắc văn phong/trình bày cho toàn máy.
+- `raspberry_pi/CLAUDE.md`: cập nhật nhật ký phiên.
+**Kiểm tra:** Đọc lại cả hai tệp `AGENTS.md` xác nhận nội dung khớp đề xuất đã phê duyệt; chạy đo kiểm chứng tác động của cắt phân vị 1–99 % trên 2 bản ghi thật (`17-12-14`, `14-32-51`, 398 cửa sổ). Không sửa mã nguồn runtime hay chạy test phần cứng Raspberry Pi/radar.
+**Còn dở:** Chờ người dùng chốt khung mục lục cuối và viết nội dung chi tiết các chương; chưa commit/push.
+
+### 2026-12-04 — Tạo bảng tính Excel kế hoạch & ghi nhận thực nghiệm 1 giờ real-time (`docs/Thuc_Nghiem_1h_RaspberryPi.xlsx`)
+
+**Yêu cầu:** Tạo file hệ thống hóa kịch bản thực nghiệm chạy real-time liên tục 1 giờ trên Raspberry Pi (đo phát hiện ngã/báo nhầm, tốc độ xử lý DSP & suy luận, tài nguyên Pi 4, độ trễ mạng/SIM/pre-alarm).
+**Thay đổi:**
+- Tạo `docs/Thuc_Nghiem_1h_RaspberryPi.xlsx` (6 sheet liên kết công thức tự động: `1_Tong_Quan_1h`, `2_Kich_Ban_Nga_ADL`, `3_DSP_va_Suy_Luan`, `4_Tai_Nguyen_Pi4`, `5_Mang_IoT_va_SIM`, `6_Huong_Dan_Lenh_Pi`).
+- `raspberry_pi/CLAUDE.md`: thêm nhật ký phiên.
+**Kiểm tra:** Kiểm tra OOXML bằng `zipfile` + `xml.etree.ElementTree`: **đạt** (file 24 852 byte, đủ 6 sheet, 150/150 công thức hợp lệ không `#REF!` hay lệch tên sheet). Chưa nhập số liệu thực nghiệm trên Pi/radar thật.
+**Còn dở:** Chờ người dùng chạy phiên 1 giờ trên Raspberry Pi 4 + XM125 thật để điền số liệu vào file Excel; chưa commit/push.
 
 ### 2026-12-04 — Thêm cảnh báo 2 giai đoạn `PRE_ALARM_SECONDS = 10.0 s` (hủy cục bộ không báo lên app)
 
