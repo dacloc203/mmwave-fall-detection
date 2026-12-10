@@ -66,6 +66,14 @@ def describe_alert_options(options):
     return "; ".join(parts)
 
 
+def queue_depth(q):
+    """Số phần tử đang chờ trong queue; None nếu hệ điều hành không hỗ trợ (macOS)."""
+    try:
+        return q.qsize()
+    except (NotImplementedError, OSError):
+        return None
+
+
 def stop_on_sigterm(stop_event):
     """SIGTERM (systemd/kill) -> dừng êm như q/Ctrl+C: đóng radar, lưu bản ghi, tắt còi, hạ PWR_EN_SIM."""
     if stop_event is not None:
@@ -88,7 +96,12 @@ def sensor_worker(source_factory, sensor_q, stop_event, core=None, drop_when_ful
             if frame is None:   # radar đang nối lại: không có frame, chỉ để kiểm tra lệnh dừng
                 continue
             # nguồn radar thật đếm frame bị mất (thuộc tính `missed`) -> số thứ tự nhảy cóc để core 1 phát hiện
-            msg = (received + getattr(source, "missed", 0), extractor.column(frame))
+            t_rx = time.monotonic()
+            missed = getattr(source, "missed", 0)
+            column = extractor.column(frame)
+            # phần tử 3: mốc hiệu năng core 0 (src/perf.py), core 1 chuyển tiếp theo cửa sổ
+            msg = (received + missed, column, dict(t_rx=t_rx, ms_col=round((time.monotonic() - t_rx) * 1000, 3),
+                                                  dropped=dropped, missed=missed))
             received += 1
             if drop_when_full:
                 try:
@@ -151,7 +164,8 @@ def inference_worker(checkpoint, sensor_q, result_q, core=None, threshold=None, 
                 continue
             if msg is SENTINEL:
                 break
-            seq, column = msg
+            t_get = time.monotonic()
+            seq, column, *meta = msg
             if seq != last_seq + 1:        # mất cột -> window phải gồm các cột liên tiếp, bắt đầu lại
                 imager.reset()
                 result_q.put(("gap", seq - last_seq - 1))
@@ -163,7 +177,9 @@ def inference_worker(checkpoint, sensor_q, result_q, core=None, threshold=None, 
             t1 = time.perf_counter()
             prob = clf.predict(image)
             t2 = time.perf_counter()
-            result_q.put(("window", k, (seq + 1) / FRAME_RATE, prob, (t1 - t0) * 1000, (t2 - t1) * 1000))
+            perf = dict(meta[0]) if meta else {}
+            perf.update(t_get=t_get, t_out=time.monotonic(), q_depth=queue_depth(sensor_q))
+            result_q.put(("window", k, (seq + 1) / FRAME_RATE, prob, (t1 - t0) * 1000, (t2 - t1) * 1000, perf))
             k += 1
     except KeyboardInterrupt:
         pass
@@ -192,7 +208,8 @@ def make_alert_manager(options=None, *, watchdog_sec=10., allow_simulated_falls=
               if options.get('mqtt') or options.get('sim') else ConsoleUplink())
     return AlertManager(actuators, uplink, watchdog_sec, warmup_sec=WINDOW_SIZE / FRAME_RATE,
                         allow_simulated_falls=allow_simulated_falls,
-                        pre_alarm_sec=options.get('pre_alarm_sec', 0.0))
+                        pre_alarm_sec=options.get('pre_alarm_sec', 0.0),
+                        perf_events=options.get('perf_events', False))
 
 
 def alert_worker(result_q, report_q, core=None, watchdog_sec=None, options=None, stop_event=None, control_q=None):

@@ -1,0 +1,196 @@
+{
+  "source": "/dev/ttyUSB0",
+  "model": "/home/pi/Desktop/radar-fall-detection/raspberry_pi/models/mobilenet_v2_radar_live_v3.pt",
+  "device_id": "pi-01",
+  "window_frames": 64,
+  "stride_frames": 5,
+  "perf": {
+    "windows": 7159,
+    "clock": {
+      "ntp_synchronized": true,
+      "timezone": "Asia/Ho_Chi_Minh"
+    },
+    "stats": {
+      "core0_ms_col": {
+        "mean": 0.46,
+        "p95": 0.65,
+        "max": 1.26
+      },
+      "q01_ms": {
+        "mean": 1.05,
+        "p95": 1.56,
+        "max": 5.5
+      },
+      "core1_ms_img": {
+        "mean": 1.95,
+        "p95": 2.67,
+        "max": 26.02
+      },
+      "core1_ms_model": {
+        "mean": 230.22,
+        "p95": 257.7,
+        "max": 316.43
+      },
+      "q12_ms": {
+        "mean": 0.62,
+        "p95": 0.94,
+        "max": 7.87
+      },
+      "core2_ms_rule": {
+        "mean": 0.08,
+        "p95": 0.09,
+        "max": 5.2
+      },
+      "q2m_ms": {
+        "mean": 0.52,
+        "p95": 0.75,
+        "max": 6.48
+      },
+      "e2e_ms": {
+        "mean": 233.94,
+        "p95": 261.5,
+        "max": 322.63
+      },
+      "q_depth": {
+        "mean": 2.0,
+        "p95": 2.0,
+        "max": 3.0
+      },
+      "temp_c": {
+        "mean": 50.52,
+        "p95": 51.61,
+        "max": 53.07
+      }
+    },
+    "dropped_columns": 0,
+    "missed_frames": 0,
+    "gaps": 0,
+    "watchdog_faults": 0,
+    "events": 167,
+    "files": [
+      "2026-12-10_14-33-28_perf.csv",
+      "2026-12-10_14-33-28_events.csv"
+    ]
+  },
+  "name": "2026-12-10_14-33-28",
+  "started": "2026-12-10T14:33:28",
+  "ended": "2026-12-10T15:33:19",
+  "frames": 35859,
+  "duration_sec": 3585.9,
+  "windows": 7159,
+  "fall_threshold": 0.6,
+  "alarms": [
+    {
+      "end_sec": 50.4,
+      "prob": 0.9958
+    },
+    {
+      "end_sec": 71.9,
+      "prob": 0.6075
+    },
+    {
+      "end_sec": 191.4,
+      "prob": 0.9957
+    },
+    {
+      "end_sec": 227.4,
+      "prob": 0.9215
+    },
+    {
+      "end_sec": 341.9,
+      "prob": 0.9994
+    },
+    {
+      "end_sec": 363.4,
+      "prob": 0.9813
+    },
+    {
+      "end_sec": 374.4,
+      "prob": 0.9988
+    },
+    {
+      "end_sec": 425.9,
+      "prob": 0.9701
+    },
+    {
+      "end_sec": 434.4,
+      "prob": 0.8657
+    },
+    {
+      "end_sec": 478.9,
+      "prob": 0.9981
+    },
+    {
+      "end_sec": 499.9,
+      "prob": 0.9992
+    },
+    {
+      "end_sec": 519.4,
+      "prob": 0.9951
+    },
+    {
+      "end_sec": 605.4,
+      "prob": 0.946
+    },
+    {
+      "end_sec": 807.4,
+      "prob": 0.9999
+    },
+    {
+      "end_sec": 943.4,
+      "prob": 0.9996
+    },
+    {
+      "end_sec": 1196.4,
+      "prob": 0.9837
+    },
+    {
+      "end_sec": 1209.9,
+      "prob": 0.9999
+    },
+    {
+      "end_sec": 1228.4,
+      "prob": 0.8138
+    },
+    {
+      "end_sec": 1247.9,
+      "prob": 0.9989
+    },
+    {
+      "end_sec": 1266.4,
+      "prob": 0.9979
+    },
+    {
+      "end_sec": 1345.9,
+      "prob": 0.9495
+    },
+    {
+      "end_sec": 1500.9,
+      "prob": 0.9957
+    },
+    {
+      "end_sec": 1535.4,
+      "prob": 0.9984
+    },
+    {
+      "end_sec": 1554.4,
+      "prob": 0.8719
+    },
+    {
+      "end_sec": 1946.4,
+      "prob": 0.9998
+    },
+    {
+      "end_sec": 1952.4,
+      "prob": 0.9851
+    },
+    {
+      "end_sec": 2003.4,
+      "prob": 0.9407
+    },
+    {
+      "end_sec": 2102.4,
+      "prob": 0.9997
+    }
+  ]
+}

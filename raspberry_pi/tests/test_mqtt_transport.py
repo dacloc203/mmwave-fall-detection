@@ -154,6 +154,15 @@ class MqttTransportTests(unittest.TestCase):
         falls = [m for m in self.peer.messages if m['topic'] == 'radar/fall_alert']
         self.assertEqual([(m['qos'], m['payload']) for m in falls], [(1, b'1')])
 
+    def test_real_publish_and_puback_marks_for_events_csv(self):
+        from raspberry_pi.src.alert import perf_hook
+        marks = []
+        perf_hook.set_sink(lambda name, detail: marks.append(name))
+        self.addCleanup(perf_hook.set_sink, None)
+        self.service.trigger_fall()
+        self.wait(lambda: not self.service.pending_fall)
+        self.assertEqual(marks, ['mqtt_publish_fall', 'mqtt_puback_fall'])
+
     def test_live_tcp_without_puback_fails_over_and_reconnect_delivers(self):
         self.peer.ack_falls.clear()
         self.service.trigger_fall()

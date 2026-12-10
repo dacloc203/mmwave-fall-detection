@@ -12,6 +12,7 @@ from ...config import (SIM_BAUD, SIM_PORT, SIM_PHONE, SIM_ALERT_ENABLED,
                       SIM_MODE, SIM_COOLDOWN_SECONDS, SIM_EVENT_TTL,
                       SIM_SETUP_TIMEOUT)
 from .modem import ATModem, ModemError
+from .. import perf_hook
 
 LOG = logging.getLogger("pi-fall.sim.alert")
 
@@ -93,7 +94,9 @@ class SimAlertWorker(threading.Thread):
                     modem.prepare(deadline)
                     try:
                         modem.send_sms(self.phone, "CANH BAO TE NGA! WiFi mat ket noi. Kiem tra ngay. " + event_time)
+                        perf_hook.emit('sim_sms_sent')
                     except (ModemError, OSError):
+                        perf_hook.emit('sim_sms_failed')
                         LOG.exception("SMS loi/khong ro ket qua; KHONG tu gui lai de tranh trung.")
                         # ESC thoat text entry neu prompt/lenh bi gian doan.
                         port.write(b"\x1b")
@@ -102,6 +105,7 @@ class SimAlertWorker(threading.Thread):
                         # Dong bo AT truoc khi goi, tranh lenh ATD bi coi la noi dung SMS.
                         modem.command("AT", timeout=3)
                         modem.call(self.phone)
+                        perf_hook.emit('sim_call_done')
             except Exception:
                 LOG.exception("Canh bao SIM chua hoan tat; kiem tra modem/mang/dich vu.")
             finally:

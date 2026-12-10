@@ -53,7 +53,8 @@ def find_recording_file(folder: Path, name: str, suffix: str) -> Path | None:
     direct = folder / f"{name}{suffix}"
     if direct.exists():
         return direct
-    matches = sorted(folder.glob(f"*{suffix}"))
+    # bỏ qua file hiệu năng <tên>_perf.csv / <tên>_events.csv (src/perf.py) nằm cùng thư mục
+    matches = sorted(p for p in folder.glob(f"*{suffix}") if not p.stem.endswith(("_perf", "_events")))
     return matches[0] if len(matches) == 1 else None
 
 
@@ -204,7 +205,7 @@ def export(labels_path, out, hard_stride_sec=DEFAULT_HARD_STRIDE_SEC,
             np.save(out / rel, image.astype(np.float32))
             counts[kind] += 1
             rows.append(dict(
-                person_id=person,
+                person_id=info.get("person_id", person),   # bản ghi của người khác ghi đè person_id chung
                 trial_id=f"{'fall' if label else 'nonfall'}_live_{name}",
                 start_frame=sf,
                 npy_path=rel,

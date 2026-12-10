@@ -8,6 +8,8 @@ import logging
 import queue
 import time
 
+from .. import perf_hook
+
 LOG = logging.getLogger('pi-fall.bridge-ack')
 ALERT_STATE_TOPIC = 'system/alert_state'
 HARDWARE_ACK_TOPIC = 'device/alert_ack'
@@ -109,11 +111,15 @@ class BridgeAck:
                 # khong duoc ghi de ID moi. Neu xoa DB bridge, khoi dong lai Pi.
                 continue
             self.alert_state = state
+            # Server (bridge) đã tạo/đổi cảnh báo -> mốc gần nhất với lúc app nhận FCM
+            perf_hook.emit('bridge_state', f"active={state['active']} alert_id={state['alert_id']} "
+                                           f"revision={state['revision']}")
             LOG.info("Bridge state: active=%s alert_id=%s revision=%s",
                      state["active"], state["alert_id"], state["revision"])
             ack = self.pending_ack
             if ack is not None and state["revision"] > ack["revision"]:
                 if state["alert_id"] == ack["alert_id"] and not state["active"]:
+                    perf_hook.emit('bridge_ack_confirmed', f"alert_id={ack['alert_id']}")
                     LOG.info("Bridge da xac nhan ACK; da dung lap FCM cho canh bao %s.",
                              ack["alert_id"])
                 else:
@@ -147,6 +153,8 @@ class BridgeAck:
             self.ack_info = None
         self.last_ack_attempt = now
         info = publish(self.pending_ack)
+        perf_hook.emit('mqtt_publish_hw_ack', f"alert_id={self.pending_ack['alert_id']} "
+                                              f"revision={self.pending_ack['revision']} queued={info is not None}")
         if info is not None:
             self.ack_info = info
             LOG.info("Da dua ACK vao MQTT; dang cho state xac nhan tu bridge.")

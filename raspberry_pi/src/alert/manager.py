@@ -12,6 +12,7 @@ import queue
 import threading
 import time
 
+from . import perf_hook
 from .alarm_rules import AlarmConfig, EventAlarm
 
 LOG = logging.getLogger('pi-fall.manager')
@@ -42,7 +43,7 @@ class FallAlarm:
 
 class AlertManager:
     def __init__(self, actuators, uplink, watchdog_sec=WATCHDOG_SEC, warmup_sec=6.4,
-                 allow_simulated_falls=False, pre_alarm_sec=0.0, clock=time.monotonic):
+                 allow_simulated_falls=False, pre_alarm_sec=0.0, clock=time.monotonic, perf_events=False):
         if not math.isfinite(pre_alarm_sec) or pre_alarm_sec < 0:
             raise ValueError("pre_alarm_sec must be finite and non-negative")
         self.actuators, self.uplink = actuators, uplink
@@ -57,6 +58,12 @@ class AlertManager:
         self._pending_fall = None
         self._network_alarm_on = False
         self._threads = []
+        # perf_events=True (đang ghi bản ghi): gửi ('event', tên, monotonic, chi tiết) về main -> <tên>_events.csv
+        self.perf_events, self._report_q = perf_events, None
+
+    def _perf_event(self, name, detail=''):
+        if self.perf_events and self._report_q is not None:
+            self._report_q.put(('event', name, time.monotonic(), detail, time.time()))
 
     def post_command(self, command, *, acknowledge=False):
         # Button and MQTT callbacks only enter this queue. The dispatcher owns state.
@@ -71,6 +78,7 @@ class AlertManager:
 
     def _trigger_fall(self, event):
         if self.pre_alarm_sec <= 0:
+            self._perf_event('alarm', f"prob={event.get('prob', '')}")
             self.state['alarm_on'] = True
             self._network_alarm_on = True
             self._emit(event)
@@ -79,6 +87,7 @@ class AlertManager:
             self.state['alarm_on'] = True
             return
         self.state['alarm_on'] = True
+        self._perf_event('pre_alarm_start', f"{self.pre_alarm_sec:g}s")
         self._pending_fall = {'event': dict(event), 'deadline': self.clock() + self.pre_alarm_sec}
         self._act_q.put(dict(event, pre_alarm_sec=self.pre_alarm_sec, state=dict(self.state)))
         LOG.warning("Cảnh báo cục bộ (pre-alarm %gs): bật còi; nhấn nút tắt trong %gs để hủy không gửi app/SIM.",
@@ -91,6 +100,7 @@ class AlertManager:
         self._pending_fall = None
         if self.state['system_on'] and self.state['alarm_on']:
             self._network_alarm_on = True
+            self._perf_event('escalate_network')
             LOG.warning("Hết %gs pre-alarm chưa hủy -> gửi cảnh báo khẩn cấp lên MQTT/app/SIM.",
                         self.pre_alarm_sec)
             self._net_q.put(dict(pending['event'], state=self._net_state()))
@@ -106,7 +116,12 @@ class AlertManager:
                 if event is None:
                     break
                 if event is not ...:
+                    started = time.monotonic()
                     backend.handle(event)
+                    if isinstance(event, dict) and event.get('type') in ('fall', 'silence', 'sensor_fault'):
+                        # mốc thread actuator (còi bật/tắt) và network (gửi MQTT/SIM) xử lý xong sự kiện
+                        self._perf_event(f"{name}:{event['type']}",
+                                         f"ms={(time.monotonic() - started) * 1000:.1f}")
                 backend.tick(time.monotonic())
         except Exception as exc:
             self._control_q.put(('error', f'{name}: {exc!r}'))
@@ -143,6 +158,8 @@ class AlertManager:
                 had_network_alarm = self._network_alarm_on
                 self._pending_fall = None
                 self.state['alarm_on'] = False
+                self._perf_event('pre_alarm_cancelled' if was_pending and not had_network_alarm else 'silence',
+                                 f"acknowledge={bool(value)}")
                 if was_pending and not had_network_alarm:
                     LOG.info("Đã hủy cảnh báo trong thời gian chờ pre-alarm (không gửi MQTT/app/SIM).")
                     self._act_q.put({'type': 'silence', 'acknowledge': False,
@@ -176,6 +193,9 @@ class AlertManager:
             self.post_command(command, acknowledge=acknowledge)
 
     def run(self, in_q, report_q, stop_event=None, control_q=None):
+        self._report_q = report_q
+        if self.perf_events:
+            perf_hook.set_sink(self._perf_event)   # mốc MQTT/bridge/SIM từ thread network
         self._threads = [
             threading.Thread(target=self._service, args=(self._act_q, self.actuators, 'gpio'),
                              name='actuator', daemon=True),
@@ -203,6 +223,7 @@ class AlertManager:
                             self.state['radar_connected'] = False
                             self._emit({'type': 'sensor_fault', 'silent_sec': self.watchdog_sec})
                             report_q.put(('fault', self.watchdog_sec))
+                            self._perf_event('watchdog', f"{self.watchdog_sec:g}s")
                     continue
                 kind = msg[0]
                 if kind == 'ready':
@@ -214,7 +235,8 @@ class AlertManager:
                 elif kind == 'window':
                     if self.alarm is None:
                         raise ValueError('Inference must announce ready before sending windows')
-                    _, idx, end_sec, prob, ms_img, ms_model = msg
+                    t_in = time.monotonic()
+                    _, idx, end_sec, prob, ms_img, ms_model, *rest = msg
                     n_windows += 1
                     last_window, faulted = self.clock(), False
                     self.state['last_result_monotonic'] = last_window
@@ -222,11 +244,16 @@ class AlertManager:
                     self.state['radar_connected'] = True
                     fired = self.alarm.update(prob, end_sec) if self.state['system_on'] else False
                     if fired:
+                        self._perf_event('fall_detected', f"end_sec={end_sec:.1f} prob={prob:.4f}")
                         self._trigger_fall({'type': 'fall', 'time_sec': end_sec, 'prob': prob})
                     elif recovered:
                         self._emit({'type': 'state'})
                     self._net_q.put({'type': 'telemetry', 'state': self._net_state()})
-                    report_q.put(('window', idx, end_sec, prob, fired, ms_img, ms_model))
+                    if rest:   # mốc hiệu năng từ core 0/1 (src/perf.py): thêm mốc core 2 rồi chuyển về main
+                        perf = dict(rest[0], t_in=t_in, t_dec=time.monotonic())
+                        report_q.put(('window', idx, end_sec, prob, fired, ms_img, ms_model, perf))
+                    else:
+                        report_q.put(('window', idx, end_sec, prob, fired, ms_img, ms_model))
                 elif kind == 'gap':
                     if self.alarm is not None:
                         self.alarm.reset_sequence()
@@ -234,6 +261,7 @@ class AlertManager:
                     self.state['radar_connected'] = False
                     self._emit({'type': 'state'})
                     report_q.put(msg)
+                    self._perf_event('gap', f"{msg[1]} cột")
                 elif kind == 'error':
                     report_q.put(msg)
                     break
@@ -247,6 +275,8 @@ class AlertManager:
             report_q.put(('error', f'alert: {exc!r}'))
         finally:
             # Tắt còi ngay, không chờ mạng/PPP dừng.
+            if self.perf_events:
+                perf_hook.set_sink(None)
             self._pending_fall = None
             self._network_alarm_on = False
             self.state['alarm_on'] = False

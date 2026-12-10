@@ -80,10 +80,13 @@ def run(source, classifier, threshold: float, consecutive: int, on_alarm=None, s
 
 def run_multiprocess(source_factory, checkpoint, threshold=None, consecutive=None, drop_when_full=False,
                      watchdog_sec=None, cores=(0, 1, 2), stride=STRIDE, cooldown_sec=None, policy_path=None,
-                     alert_options=None, keyboard=None, print_windows=True):
+                     alert_options=None, keyboard=None, print_windows=True, perf=None):
     """3 process nối bằng Queue (workers.py). Trả list như run(); ms_dsp = thời gian gom window + tạo ảnh (core 1).
     keyboard: KeyboardSimulation (đọc ở main process); q dừng mọi process, lệnh khác gửi core 2 qua control_q.
-    print_windows=False (chạy radar): không in từng cửa sổ (đã có trong .csv), chỉ log khi báo ngã."""
+    print_windows=False (chạy radar): không in từng cửa sổ (đã có trong .csv), chỉ log khi báo ngã.
+    perf: src.perf.PerfRecorder (khi ghi bản ghi) -> ghi dần <tên>_perf.csv / <tên>_events.csv."""
+    if perf is not None:
+        alert_options = dict(alert_options or {}, perf_events=True)
     from . import workers
     from .alert.keyboard import forward
     ctx = mp.get_context("spawn")          # cùng hành vi trên Windows và Linux, tránh fork cùng PyTorch
@@ -97,6 +100,15 @@ def run_multiprocess(source_factory, checkpoint, threshold=None, consecutive=Non
     post = lambda command, acknowledge=False: control_q.put((command, acknowledge))
     rows = []
     started = []
+
+    def take_window(msg):
+        rows.append(msg[1:7])
+        if perf is not None:
+            perf.window(rows[-1], msg[7] if len(msg) > 7 else None)
+
+    def take_event(msg):
+        if perf is not None:
+            perf.event(msg[1], msg[2], msg[3], msg[4] if len(msg) > 4 else None)
     try:
         for p in procs:
             p.start()
@@ -120,12 +132,14 @@ def run_multiprocess(source_factory, checkpoint, threshold=None, consecutive=Non
             if msg[0] == "done":
                 break
             if msg[0] == "window":
-                rows.append(msg[1:])
+                take_window(msg)
                 if print_windows:
                     print_row(rows[-1])
                 elif rows[-1][3]:
                     _, end_sec, prob, *_ = rows[-1]
                     logging.warning("BÁO ĐỘNG NGÃ: P(fall)=%.3f tại t=%.1fs (cửa sổ %d)", prob, end_sec, rows[-1][0])
+            elif msg[0] == "event":
+                take_event(msg)
             elif msg[0] == "gap":
                 print(f"[main] MẤT {msg[1]} cột, window bắt đầu lại", flush=True)
             elif msg[0] == "fault":
@@ -146,7 +160,9 @@ def run_multiprocess(source_factory, checkpoint, threshold=None, consecutive=Non
                 except (queue.Empty, OSError, ValueError):
                     return
                 if msg[0] == "window":
-                    rows.append(msg[1:])
+                    take_window(msg)
+                elif msg[0] == "event":
+                    take_event(msg)
                 elif msg[0] == "error":
                     print(f"[main] lỗi khi dừng: {msg[1]}", flush=True)
 
@@ -312,6 +328,10 @@ def main():
         factory = functools.partial(Recorder, factory, folder / f"{name}.npy")
         print(f"[record] ghi tín hiệu radar; lưu vào {folder} khi thoát", flush=True)
     started = datetime.now()
+    perf = None
+    if folder is not None and args.multiprocess:   # radar thật luôn chạy 3 process
+        from .perf import PerfRecorder
+        perf = PerfRecorder(folder, name)   # ghi dần hiệu năng giữa các core, không đợi lúc thoát
 
     if live_radar:
         logging.info("Chế độ %s; model %s; ngưỡng %s, %s cửa sổ liên tiếp, cooldown %ss; bản ghi: %s.",
@@ -330,7 +350,8 @@ def main():
         rows = run_multiprocess(factory, args.checkpoint, args.threshold, args.consecutive, drop_when_full=drop,
                                 watchdog_sec=config.WATCHDOG_SECONDS if live_radar else None,
                                 stride=args.stride, cooldown_sec=args.cooldown, policy_path=args.policy,
-                                alert_options=alert_options, keyboard=keyboard, print_windows=not live_radar)
+                                alert_options=alert_options, keyboard=keyboard, print_windows=not live_radar,
+                                perf=perf)
     else:
         from .model.inference import FallClassifier
         clf = FallClassifier(args.checkpoint)
@@ -346,12 +367,17 @@ def main():
         finally:
             if hasattr(source, "close"):
                 source.close()
+    perf_summary = None
+    if perf is not None:
+        perf.close()   # không nhận được cửa sổ/sự kiện nào -> xóa 2 file rỗng để không để lại thư mục rác
+        perf_summary = perf.summary() if perf.n_windows or perf.n_events else None
     if folder is not None:
         threshold = args.threshold if args.threshold is not None else (policy['threshold'] if policy else None)
         save_recording(folder, name, rows, started, threshold, args.checkpoint,
                        info=dict(source="mock" if args.mock else (args.port if live_radar else str(args.target)),
                                  model=str(args.checkpoint), device_id=args.device_id,
-                                 window_frames=WINDOW_SIZE, stride_frames=args.stride))
+                                 window_frames=WINDOW_SIZE, stride_frames=args.stride,
+                                 **({"perf": perf_summary} if perf_summary is not None else {})))
 
 
 if __name__ == "__main__":

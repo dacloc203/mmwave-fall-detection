@@ -26,7 +26,7 @@ Runtime duy nhất là **`src/`** (từ 2026-11-29). Chỉ chạy MỘT chương
 | `src/tools/` | plot_recording, replay, hardware_check, `setup_sim_ppp.py`, `setup_wifi_probe.py`, `export_windows.py` (xuất cửa sổ có nhãn từ `recordings/labels.json` → `recordings/_training_windows/`) |
 | `code_IOT/` | **Chỉ để đối chiếu trên máy**, không dùng nữa; đã `git rm --cached` + `.gitignore` (không lên GitHub) |
 | `models/` | Checkpoint `.pt` (+ `.policy.json` cho model `_final`) |
-| `recordings/` | Bản ghi radar: `<tên>/<tên>.npy` (frame I/Q `(N,64,3)` complex64), `.csv`, `.png`, `.json`. **`recordings/labels.json` = nhãn thật (ngã/không ngã, thời điểm ngã, báo nhầm) — cập nhật mỗi khi người dùng mô tả một lần test** |
+| `recordings/` | Bản ghi radar: `<tên>/<tên>.npy` (frame I/Q `(N,64,3)` complex64), `.csv`, `.png`, `.json`. **Có thêm `<tên>_perf.csv` + `<tên>_events.csv` (hiệu năng giữa các core, `src/perf.py`, từ 2026-12-10). `recordings/labels.json` = nhãn thật (ngã/không ngã, thời điểm ngã, báo nhầm) — cập nhật mỗi khi người dùng mô tả một lần test** |
 | `deploy/` | Mẫu systemd `radar-fall.service` (`python -m src.main --port ...`) + `radar-fall.env.example` |
 | `tests/` | Test của `src/` |
 
@@ -60,10 +60,44 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 - Radar và modem SIM không được dùng chung cổng UART.
 - Bản ghi trong `recordings/` không được ghi đè (trùng tên → báo lỗi).
 - Chỉ commit khi người dùng yêu cầu.
+- Commit/PR **không** thêm `Co-Authored-By: Claude` hay dòng ghi công Claude nào: chỉ tên tài khoản người dùng (yêu cầu 2026-12-08).
 
 ---
 
 ## Nhật ký các cuộc trò chuyện
+
+### 2026-12-10 — Push code ghi hiệu năng + chỉ bản ghi `2026-12-10_14-33-28`
+
+**Yêu cầu:** push project; trong các bản ghi mới chỉ push `2026-12-10_14-33-28` (npy 55 MB, kèm `_perf.csv`, `_events.csv`; `.png` bị ignore), bản cũ giữ nguyên. **Không push:** `2026-12-10_10-54-48`, `11-06-55`, `12-13-47_huy`, `14-16-55`, thư mục `2026-12-01_22-52-16_kote` (và việc xóa tên gốc `22-52-16` trên GitHub), `recordings/labels.json` (chỉ có nhãn của 3 bản ghi chưa push). Rebase lên `origin/main` (d45bb15: `CLAUDE.md`, `plot_recording.py` ngưỡng mặc định theo config). Commit không ghi công Claude.
+
+### 2026-12-10 — Ghi mốc gửi cảnh báo lên server (MQTT/bridge/app/SIM) vào `<tên>_events.csv`
+
+**Yêu cầu:** có thời điểm gửi tín hiệu lên server để so với log trên app. Mới `src/alert/perf_hook.py` (`emit()` không làm gì nếu không ghi bản ghi; `AlertManager` đặt sink khi `perf_events=True`). Mốc: `mqtt_publish_fall` (`mqtt/client.py`, kèm event_id/mid/rc), `mqtt_puback_fall` + `sim_fallback` (`alert_delivery.py`), `bridge_state` / `mqtt_publish_hw_ack` / `bridge_ack_confirmed` (`bridge_ack.py`), `app_dismiss_received` (`client.py`), `sim_sms_sent/failed`, `sim_call_done` (`sim/sms_alert.py`). `events.csv` thêm cột `epoch_ms`; `time` có múi giờ (+07:00), lấy `time.time()` tại nơi xảy ra; `.json` `perf.clock` = trạng thái NTP (Pi hiện: đồng bộ, Asia/Ho_Chi_Minh). Payload `radar/fall_alert` vẫn là `'1'` (không có ID/giờ) → so với app theo thời gian hoặc `alert_id` của `bridge_state`.
+**Kiểm tra:** `tests/` 105/106 (lỗi cũ `..._final.policy.json`); test mới: PUBACK/fallback/bridge_state marks + `test_real_publish_and_puback_marks_for_events_csv` (Paho thật qua broker loopback). Phát lại 17-12-14 (console, pre-alarm 1 s): events.csv đúng định dạng. **Chưa thử với broker/app thật** (không gửi cảnh báo thật để tránh FCM tới app). Chưa commit.
+
+### 2026-12-10 — Ghi hiệu năng giữa các core vào bản ghi (`src/perf.py`)
+
+**Yêu cầu:** lưu (không phải in terminal) hiệu năng giữa các core trong lúc chạy. Trước đây chỉ có `ms_img`/`ms_model` trong `.csv`, ghi lúc thoát.
+**Thay đổi:** mới `src/perf.py` (`PerfRecorder`, `SystemSampler`). Tin core 0→1 thêm phần tử 3 `dict(t_rx, ms_col, dropped, missed)`; core 1 thêm `t_get, t_out, q_depth` vào `window` (phần tử 7); `AlertManager` thêm `t_in, t_dec` (phần tử 8 của report) và khi `perf_events=True` gửi `('event', tên, monotonic, chi tiết)` (fall_detected, alarm/pre_alarm_start, gpio:fall, escalate_network, network:fall, silence/pre_alarm_cancelled, gap, watchdog). Tin cũ không có mốc vẫn chạy như trước. `main.py`: khi ghi bản ghi + 3 process, ghi dần `<tên>_perf.csv`, `<tên>_events.csv` (flush từng dòng) và mục `perf` (mean/p95/max) trong `.json`; phiên rỗng thì xóa 2 file. `export_windows.find_recording_file` bỏ qua `_perf`/`_events` csv. README có mục. Test mới `tests/test_perf.py` (6 test).
+**Kiểm tra:** `tests/` 101/102 (lỗi cũ `test_policy_and_model_paths_survive_package_move`). Phát lại `17-12-14 --realtime --pre-alarm 2`: events đúng thứ tự (fall_detected → pre_alarm_start → gpio:fall → 2.0 s → escalate_network → network:fall); ổn định: `core1_ms_model` ~226 ms (max 280), `e2e_ms` ~230 ms, `q01_ms` ~1 ms, `q12_ms` ~0.5 ms, CPU core 1 ~47%. Lúc khởi động (nạp model) cột dồn tới 22 trong hàng đợi → `e2e_ms` cửa sổ đầu ~2.2 s, hết sau ~3 s. `--mock --console` + Ctrl+C: đủ file. **Chưa thử với XM125/GPIO/MQTT thật.** Chưa có mốc PUBACK MQTT / ACK app riêng. Chưa commit.
+
+### 2026-12-10 — Bản ghi `2026-12-10_12-13-47`: NGƯỜI NGOÀI tập dữ liệu (p9), 1 ngã báo đúng + 1 ngã BỎ SÓT
+
+**Người dùng xác nhận:** 73.0 s, người không có trong dataset (gán `person_id=9`), model `_live_v3` (0.6 / K=3 / cd 3.0): báo 1 lần lúc 11.4 s là ngã thật; sau đó 1 lần ngã bị bỏ sót; còn lại hành động bình thường, không báo nhầm.
+**Phân tích phổ (ước lượng):** ngã 1 chậm: chuyển động 7.8–9.6 s (≤1.6 m/s), nằm im 9.6–13.0 s → P 0.91/0.95/1.00, báo 11.4 s; dậy 13.1–17 s. Ngã bỏ sót (vị trí **ước lượng, chờ người dùng xác nhận**): chuyển động 23.3–25.8 s (≤1.3 m/s), nằm im 25.8–29.7 s, cử động lại 29.8 s → P chỉ 0.65/0.26/0.50/0.69 (không đủ 3 liên tiếp ≥ 0.6). 45–52 s, 56–63 s là hành động bình thường (58.4–58.9 s có 2 cửa sổ P=0.65). Người này ngã chậm hơn hẳn p8 (1.3–1.6 vs 2.4–3.4 m/s) → điểm yếu tổng quát hóa sang người mới.
+**Thay đổi:** `labels.json` thêm mục (`person_id=9` riêng, 2 `falls` — ngã 2 `alarm_sec=null`, `split=test`); `src/tools/export_windows.py`: `person_id` lấy theo từng bản ghi nếu có (mặc định vẫn `person_id` chung = 8). Chạy thử chọn cửa sổ: 8 ngã, 2 âm khó, 14 không ngã. `test_export_windows` đạt. Chưa commit/push.
+
+### 2026-12-10 — Bản ghi thực địa `2026-12-10_11-06-55` với `_live_v3`: 1 lần báo, ngã thật
+
+**Người dùng xác nhận:** 202.6 s, model `_live_v3` (0.6 / K=3 / cd 3.0), chỉ báo 1 lần lúc **40.9 s và là ngã thật**; không báo nhầm.
+**Phân tích phổ (ước lượng):** chuyển động 37.5–37.9 s rồi vệt 2.5 m/s lúc 38.0–38.2 s, nằm im tới ít nhất 46 s → P 0.99/0.97/1.00 từ 39.9 s, báo 40.9 s (trễ ~2.7 s sau đỉnh). Cửa sổ lẻ P ≥ 0.6 ở 18.9, 164.4, 181.9–182.9 s không đủ 3 liên tiếp nên không báo (K=3 chặn được).
+**Thay đổi:** `recordings/labels.json` thêm `2026-12-10_11-06-55` (`falls` `motion_sec=[37.5, 38.3]`, đỉnh 38.2 s 2.5 m/s, `false_alarms=[]`, `split=test`). Tổng thực địa v3 hôm nay (2 bản): bắt 2/2 ngã, 3 báo nhầm (đều ở `10-54-48`). Chưa commit; bản ghi chưa push.
+
+### 2026-12-10 — Bản ghi thực địa `2026-12-10_10-54-48` với `_live_v3`: 1 ngã thật + 3 báo nhầm
+
+**Người dùng xác nhận:** 158.7 s, model `_live_v3` (0.6 / K=3 / cd 3.0), báo 4 lần: 22.9 s, **56.4 s (ngã thật)**, 112.4 s, 133.9 s; ngoài lần 2, các lần còn lại là báo nhầm.
+**Phân tích phổ (ước lượng):** ngã: chuyển động chậm 53.3–53.8 s rồi vệt 2.6 m/s lúc 53.9 s, im từ ~54.4 s → P 0.58→0.97, báo 56.4 s. 3 lần báo nhầm cùng kiểu lối tắt cũ "chuyển động ngắn chậm rồi im": 19.0–20.7 s (≤1.6 m/s) → 22.9; 108.7–110.5 s (≤0.9 m/s) → 112.4 (P 0.94–1.00); 127.9–130.3 s (≤1.1 m/s) → 133.9 (P dao động 0.85/0.98/0.24/0.88/0.92/0.76). Động tác cụ thể lúc báo nhầm chưa được người dùng mô tả.
+**Thay đổi:** `recordings/labels.json` thêm mục `2026-12-10_10-54-48` (`has_fall=true`, `falls` `motion_sec=[53.3, 54.2]`, đỉnh 53.9 s 2.6 m/s, 3 `false_alarms`, `split=test` vì là bản thực địa đầu tiên độc lập với train v3 — đổi sang `train` nếu muốn dùng làm âm khó cho v4). Chưa commit; bản ghi chưa push.
 
 ### 2026-12-10 — Thêm Gianoglio et al. (2023) vào `docs/REFERENCES.md` và tích hợp Grad-CAM++ vào `model_eval.ipynb`
 
@@ -85,6 +119,10 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 - `C:\Users\HP\.gemini\config\AGENTS.md`: cập nhật quy tắc toàn máy qua `/learn` để hạn chế dấu backtick (chữ vàng), liên kết tệp lặp lại (chữ xanh) và ưu tiên văn bản thường.
 **Kiểm tra:** Chạy `Select-String` trên `docs/REFERENCES.md` (0 dòng khớp từ khóa nháp/cục bộ); kiểm tra đĩa xác nhận `docs/survey/` vẫn còn đủ 2 file (`2312.04037v1.pdf`, `SPIE_SUBMITTED-RG.pdf`) còn `docs/pbc/2001.01556v2.pdf` đã bị xóa, và `docs/meeting_node.md` là file rỗng 0 byte từ commit `861fb96`. Không sửa mã nguồn runtime hay chạy test phần cứng Raspberry Pi/radar.
 **Còn dở:** Chờ người dùng xác nhận có bỏ `guendel2019radar` (hay file nào ở `survey`) khỏi `docs/REFERENCES.md` và có xóa `docs/meeting_node.md` không; chưa commit/push.
+
+### 2026-12-08 — Gỡ `Co-Authored-By: Claude` khỏi commit (viết lại lịch sử `main`)
+
+**Yêu cầu:** commit trên GitHub chỉ mang tên tài khoản người dùng; người dùng chọn gỡ khỏi cả 3 commit cũ. `git filter-branch --msg-filter` chỉ xóa dòng trailer ở 02d9645, b10f794, a9dfb61 (40 commit từ 02d9645 đổi mã, cây file/tác giả/ngày/lời nhắn khác giữ nguyên — đã đối chiếu). `git push --force-with-lease` a9dfb61 → **5ba516e**. Commit d91e399 (Nguyễn Huỳnh Đắc Lộc) vẫn còn trailer, không đụng. Nhánh cục bộ `backup-truoc-khi-bo-claude` giữ lịch sử cũ. Người khác đã clone/fork cần `git fetch` + `git reset --hard origin/main` (hoặc rebase). Thêm quy ước "không ghi công Claude" ở trên. Chưa commit `CLAUDE.md`.
 
 ### 2026-12-08 — Pull `raspberry_pi/` (b10f794 → c42a8e4) + copy `_live_v2`/`_live_v3` vào `models/`
 

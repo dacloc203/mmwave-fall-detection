@@ -20,6 +20,7 @@ import json
 from ... import config
 from .bridge_ack import ALERT_STATE_TOPIC, HARDWARE_ACK_TOPIC, BridgeAck
 from .alert_delivery import FallDelivery
+from .. import perf_hook
 
 LOG = logging.getLogger('pi-fall.mqtt')
 BROKER = config.BROKER
@@ -158,6 +159,7 @@ class MqttUplink:
             elif value in ("0", "off"):
                 self.enqueue("off")
         elif message.topic == "app/control/alert" and value == "dismiss":
+            perf_hook.emit('app_dismiss_received', 'topic=app/control/alert')
             self.enqueue("silence")
         elif message.topic == "app/control/network":
             if getattr(message, 'retain', False):
@@ -248,6 +250,8 @@ class MqttUplink:
         # Preserve the legacy payload for the existing app/FCM bridge.
         # An accepted publish is NOT completed delivery: wait for broker PUBACK.
         info = self.client.publish('radar/fall_alert', '1', qos=1, retain=False)
+        perf_hook.emit('mqtt_publish_fall', f"topic=radar/fall_alert event_id={event.event_id} "
+                                            f"mid={info.mid} rc={info.rc}")
         if info.rc in (self.mqtt.MQTT_ERR_SUCCESS, self.mqtt.MQTT_ERR_NO_CONN):
             LOG.info('Fall %s queued as QoS1 mid=%s; waiting for PUBACK', event.event_id, info.mid)
             return info

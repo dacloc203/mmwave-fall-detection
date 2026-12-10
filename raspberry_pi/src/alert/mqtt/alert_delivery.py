@@ -6,6 +6,8 @@ import math
 import time
 import uuid
 
+from .. import perf_hook
+
 LOG = logging.getLogger('pi-fall.delivery')
 
 
@@ -71,6 +73,7 @@ class FallDelivery:
                     pass  # Queued QoS1 may retain rc=NO_CONN; on_publish still confirms it.
             if published:
                 self.delivered += 1
+                self._delivered(event, now)
                 continue
             if event.canceled or now - event.created >= self.ttl:
                 self.expired += int(not event.canceled)
@@ -87,6 +90,7 @@ class FallDelivery:
                 try:
                     if event.info.is_published():
                         self.delivered += 1
+                        self._delivered(event, now)
                         continue
                 except (RuntimeError, ValueError):
                     pass
@@ -94,9 +98,16 @@ class FallDelivery:
             if due and not event.fallback_done and now - event.fallback_at >= self.retry_sec:
                 event.fallback_at = now
                 reason = 'wifi_disconnected' if wifi_lost else 'mqtt_puback_timeout'
+                perf_hook.emit('sim_fallback', f"event_id={event.event_id} reason={reason}")
                 event.fallback_done = bool(fallback(event, reason))
             keep.append(event)
         self.events = keep
+
+    @staticmethod
+    def _delivered(event, now):
+        # Broker đã nhận radar/fall_alert (PUBACK QoS1); thời điểm phát hiện trong tick (~20 ms)
+        perf_hook.emit('mqtt_puback_fall', f"event_id={event.event_id} "
+                                           f"ms_since_queued={(now - event.created) * 1000:.0f}")
 
     def snapshot(self):
         return dict(pending=len(self.events), broker_acked=self.delivered,
