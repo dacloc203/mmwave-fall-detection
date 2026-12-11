@@ -1,3 +1,0 @@
-method,n_fall,detected,event_recall,n_nonfall,nonfall_alarm_trials,nonfall_alarm_rate,balanced_accuracy,false_alarms,early_alarm_trials,duplicate_alarms,median_latency_sec,n_window,window_f1,window_recall
-fixed,310,278,0.896774193548387,288,37,0.1284722222222222,0.8841509856630825,51,0,30,2.0,2484,0.8678549477566072,0.8444976076555024
-optimized,310,268,0.864516129032258,288,38,0.13194444444444445,0.8662858422939068,44,0,21,2.2,2484,0.8560975609756097,0.8397129186602871

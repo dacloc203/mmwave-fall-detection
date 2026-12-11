@@ -79,10 +79,12 @@ TORCH_THREADS = 1    # Đo trên Pi 4: 1 thread ~210 ms/lần, nhanh hơn 2 thre
 # - Sau khi báo: chờ 1 cửa sổ < FALL_THRESHOLD là hết đợt ngã, mới được báo lần mới.
 # - COOLDOWN_SECONDS tính từ lúc báo; trong khoảng này điểm cao không được đếm.
 # Đặt cả ba = None để dùng policy .policy.json đi kèm checkpoint (vd. model _final).
-# (2026-12-04: khớp mobilenet_v2_radar_live_v3.policy.json chọn trên tập val p1–p7.)
+# (2026-12-04: FALL_THRESHOLD và CONFIRM_WINDOWS khớp mobilenet_v2_radar_live_v3.policy.json;
+#  2026-12-11: COOLDOWN_SECONDS = 10.0 ghi đè mức 3.0 của .policy.json để khớp PRE_ALARM_SECONDS = 10.0
+#  và chống báo đúp sau khi hủy nút hoặc hậu té ngã.)
 FALL_THRESHOLD = 0.6
 CONFIRM_WINDOWS = 3   # 2026-11-29: 2 -> 3 (báo nhầm khi đi ra khỏi vùng quét, xem CLAUDE.md)
-COOLDOWN_SECONDS = 3.0
+COOLDOWN_SECONDS = 10.0
 WATCHDOG_SECONDS = 10.0  # Không có kết quả model quá lâu -> báo radar mất tín hiệu.
 # Cảnh báo 2 giai đoạn (pre-alarm / grace period): bật còi tại chỗ trước, chờ tối đa
 # PRE_ALARM_SECONDS giây rồi mới gửi MQTT/FCM/SIM. Nhấn nút tắt BCM16 (hoặc phím s)

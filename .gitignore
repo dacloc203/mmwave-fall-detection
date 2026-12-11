@@ -78,5 +78,8 @@ ai/outputs/postprocessing/*/validation_probs.csv
 ai/outputs/postprocessing/*/test_probs.csv
 ai/outputs/postprocessing/*/validation_search.csv
 
+# Lưu trữ cục bộ các thí nghiệm LOSO cũ (không push lên GitHub)
+ai/outputs/test_loso/
+
 # Local agent instructions (không push lên repo)
 AGENTS.md

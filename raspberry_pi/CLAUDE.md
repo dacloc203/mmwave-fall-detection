@@ -48,7 +48,7 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 - `SIMULATION_MODE = False` → radar + model thật; phím `f`/`w` bị khóa, `q`/`s`/`r` dùng được (cần `--keyboard`). `True` → chỉ core 2, ngã bằng `f`, relay/MQTT/SIM vẫn THẬT.
 - `SIM_MODE = "internet"`, `SIM_ALERT_ENABLED = False`; `DEVICE_ID` mặc định `pi-01`; broker `15.134.228.181:1883` (env `MQTT_HOST`).
 - GPIO BCM: `RELAY_PIN=24`, `BUTTON_PIN=16`, `PWR_EN_SIM=23`, LED chưa nối (`None`).
-- `RADAR_PORT=/dev/ttyUSB0`, `MODEL_PATH="models/mobilenet_v2_radar_live_v3.pt"` (từ 2026-12-04; giữ `mobilenet_v2_radar_live_v2.pt`, `mobilenet_v2_radar_live.pt` và `mobilenet_v2_radar.pt` làm backup), `FALL_THRESHOLD=0.6`, `CONFIRM_WINDOWS=3`, `COOLDOWN_SECONDS=3.0`, `PRE_ALARM_SECONDS=10.0`.
+- `RADAR_PORT=/dev/ttyUSB0`, `MODEL_PATH="models/mobilenet_v2_radar_live_v3.pt"` (từ 2026-12-04; giữ `mobilenet_v2_radar_live_v2.pt`, `mobilenet_v2_radar_live.pt` và `mobilenet_v2_radar.pt` làm backup), `FALL_THRESHOLD=0.6`, `CONFIRM_WINDOWS=3`, `COOLDOWN_SECONDS=10.0` (từ 2026-12-11, ghi đè mức `3.0` trong `.policy.json`), `PRE_ALARM_SECONDS=10.0`.
 - `HEARTBEAT_SECONDS=5`, `MQTT_ACK_TIMEOUT=10` (chỉ log, không tự SMS), `RECORD_ENABLED=True`, `RADAR_RETRY_SECONDS=5` (mất radar: thử lại mãi).
 
 ## Quy ước quan trọng
@@ -65,6 +65,34 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 ---
 
 ## Nhật ký các cuộc trò chuyện
+
+### 2026-12-11 — Gom kết quả LOSO vào `ai/outputs/test_loso/` và chuẩn bị lệnh train CV (`u0`, `u5`, `u8`)
+
+**Yêu cầu:** Gom toàn bộ kết quả/log liên quan tới `loso` vào một thư mục riêng (`test_loso`), ignore để không push lên GitHub (chỉ giữ `cv_5fold`), đồng thời cung cấp 3 lệnh train `u0`, `u5`, `u8` (3 seed) và lệnh push thay đổi hiện tại.
+**Thay đổi:**
+- Di chuyển 18 thư mục `loso_*` (6 `checkpoints/`, 6 `logs/`, 6 `postprocessing/`) và 3 mục cache replay LOSO trong `ai/outputs/postprocessing/.cache/` vào `ai/outputs/test_loso/`.
+- `.gitignore`: thêm `ai/outputs/test_loso/` để bỏ qua lưu trữ cục bộ và gỡ các bản `loso_*` cũ khỏi GitHub khi push.
+- `raspberry_pi/CLAUDE.md`: cập nhật nhật ký phiên.
+**Kiểm tra:** Kiểm tra không còn mục tên `loso` nào trong `ai/outputs/` ngoài `test_loso/`, `git check-ignore -v ai/outputs/test_loso/` khớp `.gitignore`, `git status` chỉ đánh dấu xóa các file `loso_*` cũ trên Git và giữ nguyên `cv_5fold` cùng các thay đổi Pi trước đó. Chưa chạy train `u0`/`u5`/`u8` hay thử trên phần cứng Pi/radar thật.
+**Còn dở:** Chưa commit/push (để người dùng tự chạy bằng lệnh cung cấp); chờ kết quả train `cv_5fold_u0`, `cv_5fold_u5`, `cv_5fold_u8` (3 seed).
+
+### 2026-12-11 — Tăng `COOLDOWN_SECONDS` lên `10.0 s` và rà soát tối ưu runtime Pi
+
+**Yêu cầu:** Tăng `COOLDOWN_SECONDS` từ `3,0 s` lên `10,0 s` (khớp `PRE_ALARM_SECONDS=10.0` để chống báo đúp sau khi bấm nút hủy hoặc cử động hậu té ngã) và kiểm tra xem code Raspberry Pi có cần tối ưu/sửa thêm gì không.
+**Thay đổi:**
+- `src/config.py`: đổi `COOLDOWN_SECONDS = 10.0` và ghi chú rõ ghi đè mức `3.0` của `mobilenet_v2_radar_live_v3.policy.json` (giữ nguyên file `.policy.json` vì là hồ sơ validation).
+- `README.md` và `CLAUDE.md`: đồng bộ `COOLDOWN_SECONDS = 10.0` vào cấu hình hiện tại.
+**Kiểm tra:** Kiểm tra `resolve_runtime_settings()` trả đúng `{'threshold': 0.6, 'consecutive': 3, 'cooldown_sec': 10.0}`; chạy `python -m unittest discover -s raspberry_pi/tests` đạt `105/106` trong `8,234 s` (chỉ còn 1 lỗi có sẵn từ trước là `test_policy_and_model_paths_survive_package_move` do thiếu `mobilenet_v2_radar_final.policy.json`). Chưa thử trên phần cứng Raspberry Pi/radar thật.
+**Còn dở:** Chưa commit/push (chỉ commit khi người dùng yêu cầu); cần cập nhật code mới lên Raspberry Pi trước phiên thực nghiệm 1 tiếng tiếp theo (lưu ý nghỉ tối thiểu 12–15 s sau mỗi lần báo/hủy trước lượt ngã kế tiếp).
+
+### 2026-12-10 — Tạo hồ sơ Excel chấm điểm thực nghiệm 1 giờ theo 4 chu kỳ xen kẽ
+
+**Yêu cầu:** Thiết kế kịch bản đánh giá thực nghiệm 1 giờ ngoài thực tế (4 chu kỳ xen kẽ 7 hành động non-fall + sinh hoạt tự nhiên + 5 tư thế ngã có xáo trộn thứ tự và nghỉ ngắn giữa chu kỳ; ưu tiên người mới thứ 4; tách riêng phiên sự cố IoT) và tạo tệp Excel trực quan để chấm điểm.
+**Thay đổi:**
+- Tạo mới `docs/danh-gia-thuc-nghiem-1h-chu-ky.xlsx` (6 sheet, giữ nguyên bản cũ `docs/danh-gia-thuc-nghiem.xlsx`): `1_Tong_Quan_1h` (tổng hợp tự động Event Recall, 95% Wilson CI, tầng App/Cancel, FAR theo `T_nonfall` và toàn phiên, phân rã 5 tư thế ngã và 9 nhóm non-fall), `2_Cham_Diem_60p` (57 dòng kịch bản: 2 phút đầu tĩnh + 4 chu kỳ × 14,5 phút gồm 28 lượt non-fall xáo trộn, 4 đoạn tự nhiên 4 phút, 6 `Fall_App` + 14 `Fall_Cancel` xáo trộn đủ 5 tư thế, 4 khoảng nghỉ 2 phút; tô màu điều kiện & dropdown), `3_DSP_va_Suy_Luan`, `4_Tai_Nguyen_Pi4` (kèm 2 biểu đồ đường CPU/nhiệt độ và RAM), `5_Mang_IoT_va_SIM` và `6_Huong_Dan_Lenh_Pi` (đã sửa lệnh log CPU dùng `top -bn2 -d 1` kèm `ps`).
+- `raspberry_pi/CLAUDE.md`: cập nhật nhật ký phiên.
+**Kiểm tra:** Chạy `build_exp_1h_xlsx.py` tạo file thành công (37 210 bytes); chạy `audit_xlsx.py` và script kiểm chứng XML xác nhận đủ 6 sheet, 57 dòng kịch bản (`Static=5, NonFall_Script=28, NonFall_Free=4, Fall_App=6, Fall_Cancel=14`), 4 thứ tự xáo trộn khác nhau giữa các chu kỳ, `Fall_App` phủ đủ 5 tư thế và 266 công thức hợp lệ cú pháp/tham chiếu liên sheet (Excel COM bị chặn quyền truy cập trong sandbox; chưa thử nghiệm thực tế trên Raspberry Pi/radar thật).
+**Còn dở:** Chờ thực nghiệm 60 phút trên người mới thứ 4 và phiên phụ IoT với Raspberry Pi + XM125 thật; chưa commit/push.
 
 ### 2026-12-10 — Push code ghi hiệu năng + chỉ bản ghi `2026-12-10_14-33-28`
 

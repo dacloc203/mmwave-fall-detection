@@ -1,3 +1,0 @@
-method,n_fall,detected,event_recall,n_nonfall,nonfall_alarm_trials,nonfall_alarm_rate,balanced_accuracy,false_alarms,early_alarm_trials,duplicate_alarms,median_latency_sec
-fixed,252,214,0.8492063492063492,263,30,0.11406844106463879,0.8675689540708552,38,0,18,2.0
-optimized,252,208,0.8253968253968254,263,37,0.14068441064638784,0.8423562073752188,39,0,6,2.2500000000000004
