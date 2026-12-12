@@ -62,9 +62,8 @@ raspberry_pi/outputs/
 /sensors-26-02650.pdf
 /s11063-026-11851-4.pdf
 /she2021.pdf
-docs/*
-!docs/REFERENCES.md
-!docs/meeting_node.md
+/docs/*
+!/docs/REFERENCES.md
 
 # Regenerable deployment replay caches and notebook runtime files
 ai/outputs/logs/deployment_s05_inputs/
