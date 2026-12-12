@@ -4,7 +4,7 @@ import notifee from '@notifee/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { flushFallAlertOperations } from '../src/services/fallAlerts';
 import { recordBackgroundAlert } from '../src/services/backgroundAlerts';
-import { connectMQTT, disconnectMQTT, requestNetworkChange } from '../src/services/mqttService';
+import { connectMQTT, disconnectMQTT, requestNetworkChange, NETWORK_CONFIRM_TIMEOUT_MS } from '../src/services/mqttService';
 import { store } from '../src/store/store';
 import { clearLogs, setFallAlert, completeHistorySync } from '../src/store/systemSlice';
 import { flushLogWrites } from '../src/storage/logStorage';
@@ -266,7 +266,7 @@ test('app shutdown keeps the device online; later power loss produces a separate
   receive('system/availability', 'online');
   await flushLogWrites();
   expect(store.getState().system.logs.map(log => log.message)).toEqual(expect.arrayContaining([
-    'Hệ thống đã tắt', 'Thiết bị mất kết nối, chưa xác nhận được nguồn cấp', 'Thiết bị đã kết nối với máy chủ',
+    'Đã tạm dừng giám sát', 'Thiết bị mất kết nối, chưa xác nhận được nguồn cấp', 'Thiết bị đã kết nối với máy chủ',
   ]));
   expect(store.getState().system.logs).toHaveLength(3);
 });
@@ -300,16 +300,48 @@ test('live availability changes request server history without duplicating its r
   }
 });
 
-test('structured MQTT and FCM events share a durable ID, including power changes', async () => {
-  const data = {
-    event_id: 'mqtt-shared-power', device_id: 'pi-01', type: 'power_changed',
-    power: true, occurred_at: '2026-10-28T01:00:00Z',
-  };
-  await receive('system/events', JSON.stringify(data));
-  await recordBackgroundAlert({ data: { ...data, power: 'true' } });
-  expect(store.getState().system.logs).toHaveLength(1);
-  expect(store.getState().system.logs[0]).toMatchObject({
-    id: 'event:mqtt-shared-power', message: 'Hệ thống đã khởi động',
-  });
-  expect(store.getState().system.isSystemOn).toBeNull();
+test('choosing the current network or auto does not wait for a confirmation that never comes', () => {
+  receive('system/network', 'wifi', true);
+  expect(requestNetworkChange('wifi')).toBe(true);
+  expect(store.getState().system.requestedNetwork).toBeNull();
+  expect(requestNetworkChange('auto')).toBe(true);
+  expect(store.getState().system.requestedNetwork).toBeNull();
+  expect(client.send).toHaveBeenLastCalledWith(expect.objectContaining({ destinationName: 'app/control/network', retained: false }));
+  expect(store.getState().system.logs.map(log => log.message)).toEqual(expect.arrayContaining([
+    'Yêu cầu chuyển mạng: Wi-Fi', 'Yêu cầu chuyển mạng: Tự động',
+  ]));
+});
+
+test('a request the device ignores stops showing as pending after the timeout', () => {
+  jest.useFakeTimers();
+  try {
+    receive('system/network', 'sim', true);
+    expect(requestNetworkChange('wifi')).toBe(true);
+    expect(store.getState().system.requestedNetwork).toBe('wifi');
+    jest.advanceTimersByTime(NETWORK_CONFIRM_TIMEOUT_MS.wifi - 1);
+    expect(store.getState().system.requestedNetwork).toBe('wifi');
+    jest.advanceTimersByTime(1);
+    expect(store.getState().system.requestedNetwork).toBeNull();
+    expect(store.getState().system.networkRequestTimedOut).toBe('wifi');
+    expect(store.getState().system.logs.some(log => log.kind === 'network_request' && log.type === 'warning' &&
+      log.message === 'Thiết bị chưa chuyển sang Wi-Fi sau 45 giây')).toBe(true);
+    receive('system/network', 'wifi');
+    expect(store.getState().system.networkRequestTimedOut).toBeNull();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('a confirmed switch cancels the pending timeout', () => {
+  jest.useFakeTimers();
+  try {
+    receive('system/network', 'wifi', true);
+    expect(requestNetworkChange('sim')).toBe(true);
+    receive('system/network', 'sim');
+    jest.advanceTimersByTime(NETWORK_CONFIRM_TIMEOUT_MS.sim);
+    expect(store.getState().system.networkRequestTimedOut).toBeNull();
+    expect(store.getState().system.logs.some(log => log.type === 'warning')).toBe(false);
+  } finally {
+    jest.useRealTimers();
+  }
 });

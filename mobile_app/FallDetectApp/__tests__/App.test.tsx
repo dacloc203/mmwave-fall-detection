@@ -52,7 +52,7 @@ test.each([false, true])('renders the dashboard and starts MQTT when FCM subscri
 
     expect(renderer!.root.findAllByProps({ children: 'Hệ Thống Giám Sát' }).length).toBeGreaterThan(0);
     expect(renderer!.root.findAllByProps({ children: 'CHƯA XÁC NHẬN' }).length).toBeGreaterThan(0);
-    expect(renderer!.root.findByProps({ title: 'Nguồn Hệ thống' }).props.onPress).toBeUndefined();
+    expect(renderer!.root.findByProps({ title: 'Chế độ giám sát' }).props.onPress).toBeUndefined();
     expect(connectMQTT).toHaveBeenCalledTimes(1);
     expect(getMessaging).toHaveBeenCalled();
     expect(subscribeToTopic).toHaveBeenCalledWith(

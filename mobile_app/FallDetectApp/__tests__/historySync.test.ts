@@ -177,7 +177,7 @@ test('clearing local history does not resurrect server events on a full replay',
   expect(restarted.getState().system.logs).toEqual([]);
 });
 
-test('incomplete state FCM metadata is not silently saved as a fall', async () => {
-  await expect(recordBackgroundAlert({ data: { type: 'power_changed', power: 'true' } })).rejects.toThrow();
+test('a state-typed FCM message is never saved as a fall', async () => {
+  await recordBackgroundAlert({ data: { type: 'power_changed', power: 'true' } });
   expect(await readLogs()).toEqual([]);
 });

@@ -82,7 +82,7 @@ export function eventToLog(event: DeviceEvent, source?: LogItem['source']): LogI
     type: event.type === 'fall' ? 'danger' :
       (event.type === 'power_changed' && !event.power) || (event.type === 'availability_changed' && !event.online) ? 'warning' : 'info',
     message: event.type === 'fall' ? 'Phát hiện sự cố té ngã!' :
-      event.type === 'power_changed' ? (event.power ? 'Hệ thống đã khởi động' : 'Hệ thống đã tắt') :
+      event.type === 'power_changed' ? (event.power ? 'Đã bật chế độ giám sát' : 'Đã tạm dừng giám sát') :
       event.type === 'network_switch' ? `Thiết bị xác nhận mạng: ${networkLabel(event.network!)}` :
       event.type === 'availability_changed' ? availabilityMessage(event.online!) :
       event.connected ? 'Radar đã kết nối' : 'Radar mất kết nối',

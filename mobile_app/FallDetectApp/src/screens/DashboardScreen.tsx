@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSelector } from 'react-redux';
 import { RootState } from '../store/store';
 import { publishMessage, requestNetworkChange } from '../services/mqttService';
-import type { NetworkType } from '../services/network';
+import type { NetworkRequest } from '../services/network';
 
 import StatusPanel from '../components/StatusPanel';
 import GlassCard from '../components/GlassCard';
@@ -18,7 +18,7 @@ export default function DashboardScreen() {
   const styles = useThemeStyles(createStyles);
   
   // Lấy trạng thái thực tế từ Redux Store (cập nhật tự động qua MQTT)
-  const { isSystemOn, radarConnected, hasFallen, brokerConnected, deviceOnline, networkType, requestedNetwork } = useSelector((state: RootState) => state.system);
+  const { isSystemOn, radarConnected, hasFallen, brokerConnected, deviceOnline, networkType, requestedNetwork, networkRequestTimedOut } = useSelector((state: RootState) => state.system);
 
   // Giữ lại state cục bộ cho UI (Modal và tuỳ chọn mạng)
   const [isNetworkModalVisible, setNetworkModalVisible] = useState<boolean>(false);
@@ -32,7 +32,7 @@ export default function DashboardScreen() {
   };
 
   // Gửi lệnh yêu cầu phần cứng đổi mạng
-  const handleNetworkChange = (type: NetworkType) => {
+  const handleNetworkChange = (type: NetworkRequest) => {
     if (!requestNetworkChange(type)) {
       setNetworkError('Chưa gửi được yêu cầu. Hãy kiểm tra kết nối thiết bị.');
       return;
@@ -81,14 +81,14 @@ export default function DashboardScreen() {
             </View>
           </View>
 
-          {/* Panel Nguồn: Hiển thị trạng thái thực và cho phép bấm để bật/tắt */}
+          {/* Panel chế độ giám sát: lệnh tắt chỉ tạm dừng nhận diện và cảnh báo, Raspberry Pi vẫn chạy và giữ kết nối */}
           <StatusPanel 
-            title="Nguồn Hệ thống" 
+            title="Chế độ giám sát" 
             subtitle={deviceOnline === false ? 'Chưa xác nhận được nguồn cấp' : 'Raspberry Pi 4'}
-            statusText={deviceOnline === false ? "THIẾT BỊ NGOẠI TUYẾN" : isSystemOn === null ? (brokerConnected ? "ĐANG ĐỒNG BỘ" : "CHƯA XÁC NHẬN") : isSystemOn ? "ĐANG HOẠT ĐỘNG" : "ĐÃ TẮT"}
+            statusText={deviceOnline === false ? "THIẾT BỊ NGOẠI TUYẾN" : isSystemOn === null ? (brokerConnected ? "ĐANG ĐỒNG BỘ" : "CHƯA XÁC NHẬN") : isSystemOn ? "ĐANG GIÁM SÁT" : "ĐÃ TẠM DỪNG"}
             statusColor={isSystemOn === null ? colors.warning : isSystemOn ? colors.success : colors.danger}
             iconName="power-outline"
-            iconLabel="Nguồn"
+            iconLabel="Giám sát"
             onPress={brokerConnected && isSystemOn !== null ? handleTogglePower : undefined}
           />
 
@@ -98,8 +98,8 @@ export default function DashboardScreen() {
             subtitle="XM125"
             statusText={
               deviceOnline === false ? "THIẾT BỊ NGOẠI TUYẾN" :
-              isSystemOn === null ? "CHƯA XÁC NHẬN NGUỒN" :
-              !isSystemOn ? "CHỜ BẬT NGUỒN" :
+              isSystemOn === null ? "CHƯA XÁC NHẬN" :
+              !isSystemOn ? "ĐANG TẠM DỪNG" :
               radarConnected === null ? "ĐANG ĐỒNG BỘ RADAR" :
               !radarConnected ? "MẤT TÍN HIỆU" : 
               hasFallen ? "PHÁT HIỆN NGÃ!" : "BÌNH THƯỜNG"
@@ -116,7 +116,7 @@ export default function DashboardScreen() {
 
           <StatusPanel 
             title="Kết nối Mạng" 
-            subtitle={requestedNetwork ? 'Đang chờ thiết bị xác nhận' : networkType === 'sim' ? 'A7680C' : 'Wi-Fi / SIM'}
+            subtitle={requestedNetwork ? 'Đang chờ thiết bị xác nhận' : networkRequestTimedOut ? 'Thiết bị chưa chuyển mạng' : networkType === 'sim' ? 'A7680C' : 'Wi-Fi / SIM'}
             statusText={requestedNetwork ? 'ĐANG YÊU CẦU' : networkType === null ? 'CHƯA XÁC NHẬN' : networkType === 'wifi' ? 'WIFI' : 'SIM 4G'}
             statusColor={networkType === 'wifi' && !requestedNetwork ? colors.success : colors.warning}
             iconName={networkType === 'sim' ? 'cellular-outline' : 'wifi-outline'}
@@ -156,9 +156,12 @@ export default function DashboardScreen() {
                   onPress={() => handleNetworkChange('wifi')}
                 >
                   <Icon name="wifi" size={24} color={networkType === 'wifi' ? colors.success : colors.muted} />
-                  <Text style={[styles.networkOptionText, networkType === 'wifi' && styles.wifiOptionTextActive]}>
-                    Mạng WiFi (Mặc định)
-                  </Text>
+                  <View style={styles.networkOptionBody}>
+                    <Text style={[styles.networkOptionText, networkType === 'wifi' && styles.wifiOptionTextActive]}>
+                      Mạng Wi-Fi
+                    </Text>
+                    <Text style={styles.networkOptionHint}>Chuyển ngay khi Internet qua Wi-Fi ổn định, vẫn tự dùng 4G khi mất mạng</Text>
+                  </View>
                 </TouchableOpacity>
 
                 <TouchableOpacity 
@@ -166,9 +169,23 @@ export default function DashboardScreen() {
                   onPress={() => handleNetworkChange('sim')}
                 >
                   <Icon name="cellular" size={24} color={networkType === 'sim' ? colors.warning : colors.muted} />
-                  <Text style={[styles.networkOptionText, networkType === 'sim' && styles.simOptionTextActive]}>
-                    Mạng 4G (SIM A7680C)
-                  </Text>
+                  <View style={styles.networkOptionBody}>
+                    <Text style={[styles.networkOptionText, networkType === 'sim' && styles.simOptionTextActive]}>
+                      Mạng 4G (SIM A7680C)
+                    </Text>
+                    <Text style={styles.networkOptionHint}>Giữ mạng 4G cho đến khi chọn lại</Text>
+                  </View>
+                </TouchableOpacity>
+
+                <TouchableOpacity 
+                  style={styles.networkOption}
+                  onPress={() => handleNetworkChange('auto')}
+                >
+                  <Icon name="swap-horizontal" size={24} color={colors.muted} />
+                  <View style={styles.networkOptionBody}>
+                    <Text style={styles.networkOptionText}>Tự động (Mặc định)</Text>
+                    <Text style={styles.networkOptionHint}>Ưu tiên Wi-Fi, tự chuyển 4G khi mất Internet và quay lại khi Wi-Fi ổn định</Text>
+                  </View>
                 </TouchableOpacity>
 
               </View>
@@ -287,9 +304,18 @@ const createStyles = (colors: AppColors) => StyleSheet.create({
     color: colors.warning,
     fontWeight: 'bold',
   },
+  networkOptionBody: {
+    flex: 1,
+    marginLeft: 15,
+  },
+  networkOptionHint: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.textSecondary,
+    marginTop: 4,
+  },
   networkOptionText: {
     fontSize: 16,
-    marginLeft: 16,
     color: colors.text,
   },
   brokerStatusBadge: {

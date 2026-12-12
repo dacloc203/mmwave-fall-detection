@@ -4,8 +4,7 @@ import {
   getMessaging, onMessage, onNotificationOpenedApp, getInitialNotification,
 } from '@react-native-firebase/messaging';
 import { readAppSettings } from '../storage/settingsStorage';
-import { recordBackgroundAlert, backgroundNotificationText, RemoteAlert } from './backgroundAlerts';
-import { displayAlertNotification } from './notifications';
+import { isFallMessageType, recordBackgroundAlert, RemoteAlert } from './backgroundAlerts';
 import { openFallNotification, receiveFallAlertState, receiveLegacyFall, restoreFallAlert } from './fallAlerts';
 
 export async function handleRemoteAlert(message: RemoteAlert, background = true) {
@@ -18,16 +17,13 @@ export async function handleRemoteAlert(message: RemoteAlert, background = true)
     return;
   }
   if (data?.type === 'FALL_RESOLVED') return; // Missing version/ID: no false alarm.
+  // The bridge sends nothing else over FCM; an unknown type must never ring as a fall.
+  if (!isFallMessageType(data?.type)) return;
   try { await recordBackgroundAlert(message); }
   catch (error) { console.warn('Không thể lưu cảnh báo nền:', error); }
-  const legacyFall = !data?.type || data.type === 'FALL_ALERT' || data.type === 'fall';
-  if (legacyFall) await receiveLegacyFall(!background || !message.notification);
+  await receiveLegacyFall(!background || !message.notification);
   if (!(await readAppSettings()).notificationsEnabled) {
     await notifee.cancelAllNotifications();
-    return;
-  }
-  if (!legacyFall && (!background || !message.notification)) {
-    await displayAlertNotification(backgroundNotificationText(message));
   }
 }
 

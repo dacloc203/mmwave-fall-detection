@@ -21,6 +21,7 @@ const initialState = {
   deviceOnline: null as boolean | null,
   networkType: null as NetworkType | null,
   requestedNetwork: null as NetworkType | null,
+  networkRequestTimedOut: null as NetworkType | null,
   hasFallen: false,
   pendingAlertAcknowledgement: false,
   brokerConnected: false,
@@ -47,6 +48,7 @@ const systemSlice = createSlice({
         state.radarConnected = null;
         state.networkType = null;
         state.requestedNetwork = null;
+        state.networkRequestTimedOut = null;
       }
     },
     invalidateDeviceState: state => {
@@ -55,6 +57,7 @@ const systemSlice = createSlice({
       state.radarConnected = null;
       state.networkType = null;
       state.requestedNetwork = null;
+      state.networkRequestTimedOut = null;
     },
     setDeviceOnline: (state, action: PayloadAction<boolean>) => {
       state.deviceOnline = action.payload;
@@ -63,6 +66,7 @@ const systemSlice = createSlice({
         state.radarConnected = null;
         state.networkType = null;
         state.requestedNetwork = null;
+        state.networkRequestTimedOut = null;
       }
     },
     setSystemPower: (state, action: PayloadAction<boolean>) => {
@@ -73,10 +77,19 @@ const systemSlice = createSlice({
     },
     setNetworkType: (state, action: PayloadAction<NetworkType>) => {
       state.networkType = action.payload;
+      state.networkRequestTimedOut = null;
       if (state.requestedNetwork === action.payload) state.requestedNetwork = null;
     },
-    setRequestedNetwork: (state, action: PayloadAction<NetworkType>) => {
+    setRequestedNetwork: (state, action: PayloadAction<NetworkType | null>) => {
       state.requestedNetwork = action.payload;
+      state.networkRequestTimedOut = null;
+    },
+    // Pi bỏ qua lệnh (vd. chọn Wi-Fi khi Internet qua Wi-Fi chưa ổn định) nên
+    // không bao giờ xác nhận: hết thời gian chờ thì thôi hiển thị "đang yêu cầu".
+    expireNetworkRequest: (state, action: PayloadAction<NetworkType>) => {
+      if (state.requestedNetwork !== action.payload) return;
+      state.requestedNetwork = null;
+      state.networkRequestTimedOut = action.payload;
     },
     setFallAlert: (state, action: PayloadAction<boolean>) => {
       state.hasFallen = action.payload;
@@ -136,6 +149,6 @@ const systemSlice = createSlice({
 export const {
   setSystemPower, setRadarConnection, setFallAlert, setAlertStatus, addLog, clearLogs,
   deleteLogs, setBrokerConnection, invalidateDeviceState, restoreLogs, upsertLogs, setHistoryError, setDeviceOnline, setServerSync,
-  setNetworkType, setRequestedNetwork, completeHistorySync, setSkippedHistoryRows,
+  setNetworkType, setRequestedNetwork, expireNetworkRequest, completeHistorySync, setSkippedHistoryRows,
 } = systemSlice.actions;
 export default systemSlice.reducer;

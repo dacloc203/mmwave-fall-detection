@@ -61,12 +61,12 @@ test('actual EC2 payload determines power and a re-sync corrects an already cach
   const target = createAppStore();
   target.dispatch(addLog({
     id: 'event:log_15', createdAt: 1, time: 'stale display time',
-    message: 'Hệ thống đã tắt', type: 'warning',
+    message: 'Đã tạm dừng giám sát', type: 'warning',
   }));
   await syncHistory(config, target);
   expect(fetchMock.mock.calls[0][0]).toBe('https://history.example.test/api/v1/logs?device_id=pi-01&limit=50');
   expect(target.getState().system.logs).toEqual([expect.objectContaining({
-    id: 'event:log_15', source: 'server', message: 'Hệ thống đã khởi động',
+    id: 'event:log_15', source: 'server', message: 'Đã bật chế độ giám sát',
     createdAt: Date.parse(row().timestamp), type: 'info',
   })]);
   const restarted = createAppStore();
@@ -84,7 +84,7 @@ test('shuffled pages and equal-second timestamps sort newest first with numeric 
   expect(target.getState().system.logs.map(log => log.id)).toEqual([
     'event:log_16', 'event:log_10', 'event:log_9', 'event:log_2',
   ]);
-  expect(target.getState().system.logs[0].message).toBe('Hệ thống đã tắt');
+  expect(target.getState().system.logs[0].message).toBe('Đã tạm dừng giám sát');
 });
 
 test('offset timestamps describe the same instant; timezone-less dates are rejected', () => {
@@ -143,7 +143,7 @@ test('a corrected snapshot row is retried later instead of being permanently ski
 
 test('server view excludes uncorrelated phone logs without deleting them or merging real repeated power events', async () => {
   const target = createAppStore();
-  target.dispatch(addLog({ id: 'old-random-phone-id', createdAt: Date.now(), time: 'old', message: 'Hệ thống đã khởi động', type: 'info' }));
+  target.dispatch(addLog({ id: 'old-random-phone-id', createdAt: Date.now(), time: 'old', message: 'Đã bật chế độ giám sát', type: 'info' }));
   fetchMock.mockResolvedValue(response([row('log_15'), row('log_16')]));
   await syncHistory(config, target);
   expect(visibleLogs(target.getState().system.logs, true).map(log => log.id)).toEqual(['event:log_16', 'event:log_15']);
@@ -178,7 +178,7 @@ test('the MQTT/FCM structured contract remains supported independently of the AP
     event_id: 'original-power-event', device_id: 'pi-01', occurred_at: '2026-10-28T01:00:00Z',
     type: 'power_changed', power: false,
   }, 'pi-01');
-  expect(eventToLog(power).message).toBe('Hệ thống đã tắt');
+  expect(eventToLog(power).message).toBe('Đã tạm dừng giám sát');
 });
 
 test('network confirmations from the server are imported even if the bridge label is wrong', async () => {
@@ -238,7 +238,7 @@ test('confirmed shutdown and loss of connectivity are distinct logs, including a
   expect(target.getState().system.logs.map(log => log.message)).toEqual([
     'Thiết bị đã kết nối với máy chủ',
     'Thiết bị mất kết nối, chưa xác nhận được nguồn cấp',
-    'Hệ thống đã tắt',
+    'Đã tạm dừng giám sát',
   ]);
   expect(target.getState().system.logs[1]).toMatchObject({ kind: 'availability_changed', type: 'warning', createdAt: Date.parse('2026-10-31T07:05:00Z') });
   expect(target.getState().system.deviceOnline).toBe(true);

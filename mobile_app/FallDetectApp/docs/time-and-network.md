@@ -133,3 +133,17 @@ kiểm tra tên topic. Helper bridge trong `examples/ec2_mqtt_history.py` đã
 kiểm tra cả payload và bỏ bản tin này; cần áp dụng lên EC2 để ngăn hàng sai
 mới. App xử lý riêng từng hàng snapshot nên hàng sai cũ không chặn lịch sử
 khác và không bị diễn giải thành một lần té ngã.
+
+
+## Lệnh chọn mạng từ app (cập nhật 11/12/2026)
+
+App gửi `app/control/network` (QoS 0, retain=false) với một trong ba giá trị mà Pi hỗ trợ:
+
+| Lựa chọn trên app | Payload | Hành vi trên Pi |
+| --- | --- | --- |
+| Mạng Wi-Fi | `wifi` | Về Wi-Fi ngay nếu kiểm tra Internet qua Wi-Fi gần nhất thành công, sau đó chạy chế độ tự động. Nếu chưa có kiểm tra thành công, Pi bỏ qua lệnh. |
+| Mạng 4G (SIM A7680C) | `sim` | Bật/giữ PPP qua SIM, không tự quay về Wi-Fi cho tới lệnh khác. |
+| Tự động (Mặc định) | `auto` | Wi-Fi ưu tiên, chuyển 4G khi mất Wi-Fi hoặc WAN lỗi 3 lần, quay lại khi Wi-Fi ổn định 30 giây. |
+
+- Chọn đúng mạng đang dùng hoặc chọn `auto`: app không chờ xác nhận, chỉ ghi nhật ký yêu cầu.
+- Các trường hợp khác: thẻ mạng hiện "ĐANG YÊU CẦU" tới khi `system/network` xác nhận. Nếu sau 45 giây (Wi-Fi) hoặc 180 giây (4G) chưa có xác nhận, app thôi hiển thị đang yêu cầu, ghi nhật ký cảnh báo "Thiết bị chưa chuyển sang … sau … giây" và thẻ hiện "Thiết bị chưa chuyển mạng" cho tới bản tin mạng kế tiếp.

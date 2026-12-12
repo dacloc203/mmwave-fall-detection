@@ -2,7 +2,7 @@
 
 | Trường hợp | Bản tin | Nguồn/radar trên app | Log |
 | --- | --- | --- | --- |
-| Bấm tắt trên app, ESP còn điện | `system/power=0` | ĐÃ TẮT / CHỜ BẬT NGUỒN | Hệ thống đã tắt |
+| Bấm tắt trên app, ESP còn điện | `system/power=0` | ĐÃ TẠM DỪNG / ĐANG TẠM DỪNG (thẻ "Chế độ giám sát") | Đã tạm dừng giám sát |
 | Rút điện, mất điện đầu cấp hoặc mất mạng làm ESP mất MQTT | Broker phát `system/availability=offline` | THIẾT BỊ NGOẠI TUYẾN; nguồn có chú thích Chưa xác nhận được nguồn cấp | Thiết bị mất kết nối, chưa xác nhận được nguồn cấp |
 | ESP kết nối lại | `system/availability=online` | Chờ/nhận lại power và radar retained để xác nhận trạng thái hiện tại | Thiết bị đã kết nối với máy chủ |
 

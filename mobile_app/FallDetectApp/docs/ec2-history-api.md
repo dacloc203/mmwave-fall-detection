@@ -164,6 +164,13 @@ client cũng từ chối dữ liệu trả về từ origin khác origin đã c�
 
 ## Sự kiện live và lịch sử dùng chung ID
 
+> **Cập nhật 11/12/2026:** Pi và bridge hiện không publish `system/events` và
+> bridge chỉ gửi FCM cho cảnh báo ngã (FALL_ALERT/FALL_RESOLVED). App đã bỏ
+> nhánh xử lý `system/events` và thông báo FCM trạng thái (power_changed,
+> radar_status, network_switch, availability_changed); FCM mang type khác loại
+> ngã bị bỏ qua, không hiện thành cảnh báo ngã. Phần dưới đây là thiết kế cũ,
+> giữ để tham khảo nếu sau này bổ sung lại phía máy chủ.
+
 Pi/AWS publish payload sự kiện như JSON trên `system/events`, QoS 1,
 retain=false. Không dùng sự kiện lịch sử để cập nhật trạng thái nguồn hiện tại:
 trạng thái vẫn đi qua các retained topic `system/power`, `system/radar_status`,
