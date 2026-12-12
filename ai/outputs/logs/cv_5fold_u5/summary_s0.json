@@ -1,0 +1,90 @@
+{
+  "baseline": {
+    "accuracy": "0.942 ± 0.024",
+    "precision": "0.919 ± 0.045",
+    "recall": "0.897 ± 0.031",
+    "f1": "0.907 ± 0.032",
+    "fall_detected": 332,
+    "n_fall_trials": 365,
+    "fall_detection_rate": 0.9095890410958904,
+    "median_latency_sec": 2.2,
+    "nonfall_trials_with_alarm": 46,
+    "n_nonfall_trials": 314,
+    "falls_with_early_alarm": 4,
+    "alarm_policy": {
+      "selection_role": "validation",
+      "objective": "trial_f1",
+      "folds": [
+        {
+          "fold": 0,
+          "threshold": 0.14712487906217575,
+          "consecutive": 2
+        },
+        {
+          "fold": 1,
+          "threshold": 0.32573074102401733,
+          "consecutive": 1
+        },
+        {
+          "fold": 2,
+          "threshold": 0.4787513315677643,
+          "consecutive": 1
+        },
+        {
+          "fold": 3,
+          "threshold": 0.18763237446546555,
+          "consecutive": 3
+        },
+        {
+          "fold": 4,
+          "threshold": 0.5681942105293274,
+          "consecutive": 1
+        }
+      ]
+    }
+  },
+  "radar_specaug": {
+    "accuracy": "0.941 ± 0.016",
+    "precision": "0.922 ± 0.028",
+    "recall": "0.887 ± 0.027",
+    "f1": "0.904 ± 0.021",
+    "fall_detected": 331,
+    "n_fall_trials": 365,
+    "fall_detection_rate": 0.9068493150684932,
+    "median_latency_sec": 2.7,
+    "nonfall_trials_with_alarm": 30,
+    "n_nonfall_trials": 314,
+    "falls_with_early_alarm": 0,
+    "alarm_policy": {
+      "selection_role": "validation",
+      "objective": "trial_f1",
+      "folds": [
+        {
+          "fold": 0,
+          "threshold": 0.03597196564078331,
+          "consecutive": 2
+        },
+        {
+          "fold": 1,
+          "threshold": 0.2869504541158676,
+          "consecutive": 2
+        },
+        {
+          "fold": 2,
+          "threshold": 0.4825476258993149,
+          "consecutive": 3
+        },
+        {
+          "fold": 3,
+          "threshold": 0.6303702294826508,
+          "consecutive": 2
+        },
+        {
+          "fold": 4,
+          "threshold": 0.44038650393486023,
+          "consecutive": 1
+        }
+      ]
+    }
+  }
+}
