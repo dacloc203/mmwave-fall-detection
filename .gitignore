@@ -82,3 +82,6 @@ ai/outputs/test_loso/
 
 # Local agent instructions (không push lên repo)
 AGENTS.md
+
+# Cấu hình VS Code riêng của máy này
+/.vscode/
