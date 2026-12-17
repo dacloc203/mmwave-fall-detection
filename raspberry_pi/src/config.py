@@ -67,10 +67,10 @@ RADAR_RETRY_SECONDS = 5.0
 # ---- Model (core 1) ----
 # Checkpoint MobileNetV2 (dict 'model_state_dict', 2 lớp, lớp 1 = ngã).
 # Đường dẫn tuyệt đối, hoặc tương đối với thư mục raspberry_pi.
-# 2026-12-04: dùng model _live_v3 (nonfall-stride 6.4s, live-weight 2.0, kèm .policy.json).
+# 2026-12-04: dùng model _final (đổi tên từ _live_v3, nonfall-stride 6.4s, live-weight 2.0, kèm .policy.json).
 # Quay lại model cũ: đổi thành "models/mobilenet_v2_radar_live_v2.pt", "models/mobilenet_v2_radar_live.pt"
 # hoặc "models/mobilenet_v2_radar.pt" (giữ làm backup), hoặc chạy một lần với --checkpoint ...
-MODEL_PATH = "models/mobilenet_v2_radar_live_v3.pt"
+MODEL_PATH = "models/mobilenet_v2_radar_final.pt"
 TORCH_THREADS = 1    # Đo trên Pi 4: 1 thread ~210 ms/lần, nhanh hơn 2 thread.
 # Cửa sổ 64 frame (6.4 s) và bước 5 frame (0.5 s) cố định trong model/spectrogram.py.
 
@@ -79,7 +79,7 @@ TORCH_THREADS = 1    # Đo trên Pi 4: 1 thread ~210 ms/lần, nhanh hơn 2 thre
 # - Sau khi báo: chờ 1 cửa sổ < FALL_THRESHOLD là hết đợt ngã, mới được báo lần mới.
 # - COOLDOWN_SECONDS tính từ lúc báo; trong khoảng này điểm cao không được đếm.
 # Đặt cả ba = None để dùng policy .policy.json đi kèm checkpoint (vd. model _final).
-# (2026-12-04: FALL_THRESHOLD và CONFIRM_WINDOWS khớp mobilenet_v2_radar_live_v3.policy.json;
+# (2026-12-04: FALL_THRESHOLD và CONFIRM_WINDOWS khớp mobilenet_v2_radar_final.policy.json;
 #  2026-12-11: COOLDOWN_SECONDS = 10.0 ghi đè mức 3.0 của .policy.json để khớp PRE_ALARM_SECONDS = 10.0
 #  và chống báo đúp sau khi hủy nút hoặc hậu té ngã.)
 FALL_THRESHOLD = 0.6

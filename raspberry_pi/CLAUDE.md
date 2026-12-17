@@ -48,7 +48,7 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 - `SIMULATION_MODE = False` → radar + model thật; phím `f`/`w` bị khóa, `q`/`s`/`r` dùng được (cần `--keyboard`). `True` → chỉ core 2, ngã bằng `f`, relay/MQTT/SIM vẫn THẬT.
 - `SIM_MODE = "internet"`, `SIM_ALERT_ENABLED = False`; `DEVICE_ID` mặc định `pi-01`; broker `15.134.228.181:1883` (env `MQTT_HOST`).
 - GPIO BCM: `RELAY_PIN=24`, `BUTTON_PIN=16`, `PWR_EN_SIM=23`, LED chưa nối (`None`).
-- `RADAR_PORT=/dev/ttyUSB0`, `MODEL_PATH="models/mobilenet_v2_radar_live_v3.pt"` (từ 2026-12-04; giữ `mobilenet_v2_radar_live_v2.pt`, `mobilenet_v2_radar_live.pt` và `mobilenet_v2_radar.pt` làm backup), `FALL_THRESHOLD=0.6`, `CONFIRM_WINDOWS=3`, `COOLDOWN_SECONDS=10.0` (từ 2026-12-11, ghi đè mức `3.0` trong `.policy.json`), `PRE_ALARM_SECONDS=10.0`.
+- `RADAR_PORT=/dev/ttyUSB0`, `MODEL_PATH="models/mobilenet_v2_radar_final.pt"` (đổi tên từ `live_v3` ngày 2026-12-15, thay thế bản `_final` cũ `unfreeze_last=4`; giữ `mobilenet_v2_radar.pt` làm backup gốc), `FALL_THRESHOLD=0.6`, `CONFIRM_WINDOWS=3`, `COOLDOWN_SECONDS=10.0` (từ 2026-12-11, ghi đè mức `3.0` trong `.policy.json`), `PRE_ALARM_SECONDS=10.0`.
 - `HEARTBEAT_SECONDS=5`, `MQTT_ACK_TIMEOUT=10` (chỉ log, không tự SMS), `RECORD_ENABLED=True`, `RADAR_RETRY_SECONDS=5` (mất radar: thử lại mãi).
 
 ## Quy ước quan trọng
@@ -56,7 +56,7 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 - Mỗi chức năng nằm đúng core: radar/DSP ở `sensor/`, model ở `model/`, mọi thứ IoT ở `alert/`.
 - Chỉ thread actuator (`gpio.py`) mở/ghi GPIO, kể cả PWR_EN_SIM; thread network chỉ gửi lệnh `sim_power_on/off`. Chỉ `AlertManager` đổi trạng thái. Khi dừng: tắt còi → đóng network (dừng PPP/SMS) → đóng actuator (hạ PWR_EN_SIM).
 - Stdin chỉ có ở main process: bàn phím gửi lệnh sang core 2 qua `control_q`.
-- Cấu hình radar (`RADAR_SENSOR`, `RADAR_PROFILE`, `RADAR_PRF`) phải khớp lúc thu dữ liệu train.
+- Cấu hình radar (`RADAR_SENSOR`, `RADAR_PROFILE`, `RADAR_PRF`) và quy ước dấu vận tốc A121 (`v = dR/dt`: âm = tiến lại gần, dương = ra xa, ngược dấu Doppler CW/FMCW cổ điển) phải giữ đồng nhất tuyệt đối với `ai/` lúc thu và huấn luyện.
 - Radar và modem SIM không được dùng chung cổng UART.
 - Bản ghi trong `recordings/` không được ghi đè (trùng tên → báo lỗi).
 - Chỉ commit khi người dùng yêu cầu.
@@ -65,6 +65,138 @@ cd .. && raspberry_pi/.venv/bin/python -m unittest discover -s raspberry_pi/test
 ---
 
 ## Nhật ký các cuộc trò chuyện
+
+### 2026-12-17 — Tinh gọn, sắp xếp lại trình tự và chuẩn hóa nhãn tiếng Anh trong `ai/notebooks/model_eval.ipynb`
+
+**Yêu cầu:** Cắt bỏ phần thừa, văn bản dài dòng và các cell không thuộc trọng tâm đánh giá mô hình trong `ai/notebooks/model_eval.ipynb`, sắp xếp lại theo đúng trình tự (có minh họa biến thể `RadarSpecAugment` và `Grad-CAM++`); đổi tên mức mở khóa thành `full`, hai chế độ thành `baseline` và `radar_specaug`, dùng từ `threshold`, và rút gọn toàn bộ chú thích trong ảnh sang tiếng Anh.
+**Thay đổi:**
+- `ai/notebooks/model_eval.ipynb`: rút gọn từ `26` xuống còn `17` cell (`8` markdown + `9` code) theo 7 mục tuần tự: (1) `RadarSpecAugment` `2 × 4` (ảnh gốc, 3 phép đơn lẻ trên mẫu `person_6/fall_standing_forward_006_spec_0004.npy` có `fall_time_shift_bounds = (-9, 20)` và 4 biến thể kết hợp ngẫu nhiên), (2) hội tụ, (3) ablation `u0/u5/u8/full × baseline/radar_specaug`, (4) ROC & PR, (5) chi tiết 5 fold & ma trận nhầm lẫn, (6) lỗi theo động tác, (7) Grad-CAM++ (`917` cửa sổ `TP` + 4 ca CV + 4 bản ghi Pi kiểm chứng học tắt). Chuẩn hóa toàn bộ thuật ngữ `full`, `baseline`, `radar_specaug`, `threshold` và nhãn `Fig 1`–`Fig 8` sang tiếng Anh ngắn gọn; loại bỏ mục tường thuật KLTN, cell trùng ma trận nhầm lẫn, các bảng/hình lặp và cell xuất hình Chương 3 (`dataset_10actions`, `dsp_stages`, `pbc_demo`); bỏ `fig.savefig` để không ghi đè PNG báo cáo.
+- `raspberry_pi/CLAUDE.md`: cập nhật nhật ký phiên.
+**Kiểm tra:** Chạy `python -m nbconvert --to notebook --execute --inplace ai/notebooks/model_eval.ipynb` đạt mã thoát `0` (`2m32s`); kiểm tra tự động xác nhận `17` cell, `execution_count` `1..9`, `0` lỗi, không sót `Full`/`RadarSpecAug`/`ngưỡng` và không ghi đè `ai/outputs/figures/*.png`; kiểm tra trực quan ảnh xem trước `Fig 2`, `Fig 4`, `Fig 7`, `Fig 8` xác nhận chữ rõ, không chồng chéo. Chưa thử trên phần cứng Pi/radar thật.
+**Còn dở:** Chưa commit/push Git.
+
+### 2026-12-17 — Đồng bộ `docs/REFERENCES.md` theo 29 nguồn thực tế của báo cáo
+
+**Yêu cầu:** Rà soát bản PDF/DOCX mới nhất (`89` trang), phân tích khả năng viết bài báo khoa học trẻ IUH, làm rõ việc chỉ giữ trích dẫn Grad-CAM++ cho phần phân tích *shortcut learning* và cập nhật `docs/REFERENCES.md` kèm mô tả ngắn vai trò từng tài liệu trong đồ án.
+**Thay đổi:**
+- `docs/REFERENCES.md`: rút gọn từ `31` xuống đúng `29` nguồn khớp 1-1 với `de-cuong-kltn.docx` (gỡ `geirhos2020shortcut` và `ti2010uart`), cập nhật siêu dữ liệu xuất bản (`CVPR 2018` cho `sandler2018mobilenetv2`, `WACV 2018` cho `chattopadhyay2018gradcampp`, tên *Tạp chí Khoa học Đại học Khánh Hòa* cho `binh2025microdoppler`, liên kết Mouser cho `acconeer2023xm125ds`), bổ sung số thứ tự `[1]`–`[29]`, cột `Mục dùng` và dòng `Áp dụng trong dự án` cho đủ cả `29` mục.
+- `raspberry_pi/CLAUDE.md`: thêm nhật ký phiên.
+**Kiểm tra:** Quét trực tiếp `docs/de-cuong-kltn.docx` và `docs/de-cuong-kltn.pdf` đối chiếu đủ `29/29` nguồn; chạy script Python kiểm chứng `docs/REFERENCES.md` đạt `29/29` bảng tra cứu nhanh, mục chi tiết, khối BibTeX và dòng vai trò khớp 1-1 (`0` khóa cũ sót, `0` đường dẫn cục bộ). Không sửa `.docx` hay mã nguồn runtime, chưa thử trên phần cứng Pi/radar thật.
+**Còn dở:** Chưa commit/push; người dùng cân nhắc diễn đạt lại cụm *"học tắt (shortcut learning)"* ở mục `4.2.2` (hoặc giữ thêm nguồn Geirhos 2020 nếu giữ nguyên thuật ngữ) và sửa `2` lỗi chính tả/dấu câu nhỏ đã chỉ ra trong PDF trước khi nộp.
+
+### 2026-12-16 — Chuẩn hóa 4 hình báo cáo về nhãn tối giản `(a)–(d)` và Việt hóa ảnh PBC
+
+**Yêu cầu:** Rà soát và tinh gọn bản `.docx` (Mục 3.1.2, 3.3.1, 3.3.2, 3.4.3–3.4.4), đồng thời chuẩn hóa 4 hình (`spectrogram_norm_demo.png`, `radarspecaugment_demo.png`, `dsp_doppler_opt2_2d_ablation.png` và hình PBC) để trên đầu mỗi khung con chỉ còn nhãn `(a)`, `(b)`, `(c)`, `(d)`.
+**Thay đổi:**
+- `ai/notebooks/model_eval.ipynb`: cập nhật cell `radarspecaug_code`, `dsp_stages_code` (bổ sung `dsp_doppler_opt2_2d_ablation.png`, bỏ chữ trên mũi tên ở `spectrogram_norm_demo.png`), thêm cặp cell `pbc_demo_md`/`pbc_demo_code` cho `person_6/fall_standing_backward_009.h5` và nhúng lại toàn bộ output PNG.
+- `ai/outputs/figures/{radarspecaugment_demo,dsp_doppler_opt2_2d_ablation,spectrogram_norm_demo,pbc_selection_demo}.png`: xuất lại chuẩn 300 DPI với nhãn đầu khung chỉ `(a)–(d)`, tiếng Việt và dấu phẩy thập phân.
+**Kiểm tra:** Thực thi trực tiếp cả 3 cell đạt `0` lỗi (`assert np.allclose` khớp `.h5`/`.npy` với `max_diff = 0.00e+00`, PBC khớp `selected = [2, 3, 4]`, `onset = 5,1 s`, `offset = 6,5 s`, `peak = 5,6 s`); kiểm tra trực quan toàn bộ 4 tệp PNG xác nhận không chồng/cắt chữ. Không sửa `.docx` hay mã nguồn runtime, chưa thử trên phần cứng Pi/radar thật.
+**Còn dở:** Chưa commit/push; người dùng cập nhật 4 ảnh mới vào Chương 3 trong Word.
+
+### 2026-12-16 — Làm lại `spectrogram_norm_demo.png` theo sơ đồ 3 bước nối tiếp bằng mũi tên
+
+**Yêu cầu:** Làm lại `spectrogram_norm_demo.png` thành 3 tấm vuông nối tiếp bằng mũi tên (`64 × 64` thô → `64 × 64` cắt phân vị & min-max → `224 × 224` nội suy bicubic, hai tấm đầu nhỏ hơn tấm cuối) và giải đáp cơ chế percentile clipping đối với CNN.
+**Thay đổi:**
+- `ai/notebooks/model_eval.ipynb` (cell `dsp_stages_code`): cập nhật phần Hình 3 sang sơ đồ 3 tấm vuông `1:1` nối tiếp bằng mũi tên (`figsize=(11.2, 4.2)`, dùng `normalize_window`), bỏ trục/thanh màu và chạy lại cập nhật output nhúng.
+- `ai/outputs/figures/spectrogram_norm_demo.png`: xuất lại ảnh 300 DPI minh họa đủ 3 giai đoạn `(a)` phổ dB thô `64 × 64`, `(b)` cắt phân vị `1–99%` & min-max `[0, 1]` `64 × 64`, `(c)` nội suy bicubic `224 × 224`.
+**Kiểm tra:** Chạy trực tiếp code cell `dsp_stages_code` đạt `0` lỗi (`assert np.allclose` giữa `.h5` và `.npy` đạt `max_diff = 0.00e+00`) và đối chiếu giá trị mẫu `fall_standing_forward_006_spec_0005` (`33,50–78,59 dB` thu gọn về `38,70–65,80 dB`, kéo giãn `1,66×`). Kiểm tra trực quan `spectrogram_norm_demo.png` đạt tỉ lệ vuông `1:1`, mũi tên/chữ cân đối, không cắt chữ. Không sửa mã nguồn runtime hay `.docx`, chưa thử trên phần cứng Pi/radar thật.
+**Còn dở:** Chưa commit/push; người dùng cập nhật ảnh `spectrogram_norm_demo.png` mới vào Mục 3.4.4 trong Word.
+
+### 2026-12-16 — Tách cột phổ Doppler khỏi `dsp_dc_removal_demo.png` thành hình 3 bước (Hamming → FFT tuyến tính → dB)
+
+**Yêu cầu:** Tách phần cột phổ Doppler ra khỏi `dsp_dc_removal_demo.png` thành một hình độc lập và thiết kế lại để nhìn thấy rõ 3 bước nhân cửa sổ Hamming, biến đổi FFT thang tuyến tính và chuyển thang logarit dB.
+**Thay đổi:**
+- `ai/notebooks/model_eval.ipynb` (cell `dsp_stages_md`, `dsp_stages_code`): tách phần xuất hình mục `3.4.3` thành 2 hình riêng và giữ nguyên hình mục `3.4.4`, đồng thời thực thi và nhúng sẵn cả 3 ảnh output vào notebook.
+- `ai/outputs/figures/dsp_dc_removal_demo.png`: thu gọn thành `1 × 2` (`Biên độ Sparse IQ thô` → `Biên độ RMS sau khử DC`, đánh dấu mốc `t = 0,5 s` và `t = 3,2 s`).
+- `ai/outputs/figures/dsp_doppler_stages_demo.png`: tạo mới `1 × 3` trên khung đỉnh ngã (`person_4/fall_standing_forward_006.h5`, `t = 3,2 s`): `(a)` nhân cửa sổ Hamming (bin `1,0 m`, trước/sau + `w[n]`), `(b)` phổ công suất FFT 64 điểm thang tuyến tính (đỉnh phụ `≤ 5,4%` bị ép sát đáy), `(c)` thang logarit dB (đối chiếu có/không Hamming và nền tĩnh `0,5 s`).
+**Kiểm tra:** Chạy trực tiếp code cell `dsp_stages_code` đạt `0` lỗi (`assert np.allclose` giữa `.h5` và `.npy` đạt `max_diff = 0.00e+00`; biên `|x_dc[0]| = 301,7 -> 24,1`, `|x_dc[63]| = 667,3 -> 53,4`; tỷ số `max/median` tuyến tính `734,3×`; thung lũng `−1,19 m/s` giảm rò phổ `63,44 -> 44,22 dB`); kiểm tra trực quan cả 2 ảnh (`dsp_dc_removal_demo.png`, `dsp_doppler_stages_demo.png`) xác nhận không đè chữ/nhãn. Không sửa mã nguồn runtime hay `.docx`, chưa thử trên phần cứng Pi/radar thật.
+**Còn dở:** Chưa commit/push; người dùng cập nhật hai hình mới vào mục `3.4.3` trong Word.
+
+### 2026-12-15 — Đổi tên `live_v3` → `final`, tạo `docs/CHECKLIST_KLTN.md`, chốt sửa Mục 1 và tái tạo Hình 4.4–4.5 tiếng Việt
+
+**Yêu cầu:** Phân tích chi tiết nhận xét của GVHD trong `docs/DanhGia_Loc_Bao_KLTN.docx`, sửa lỗi mâu thuẫn giữa Mục 3.1 / Bảng 4.3 / Kết luận (Mục 1), giải trình số liệu Hình 4.3 & bảng 10 hành động (Mục 3–4), sửa Hình 4.4–4.5 (Mục 5) sang tiếng Việt chuẩn, đổi tên thống nhất `live_v3` → `final` trong toàn dự án, và tạo checklist theo dõi đánh giá của GVHD.
+**Thay đổi:**
+- Đổi tên checkpoint & policy: `raspberry_pi/models/mobilenet_v2_radar_live_v3.{pt,policy.json}` → `mobilenet_v2_radar_final.{pt,policy.json}` (thay bản `_final` cũ `unfreeze_last=4`); `ai/outputs/checkpoints/mobilenet_v2_radar_live_v3.pt` → `mobilenet_v2_radar_final.pt` (SHA256 `f3854a30...`).
+- Cập nhật tham chiếu `final`: `raspberry_pi/src/config.py`, `README.md`, `ai/README.md`, `raspberry_pi/README.md`, `ai/notebooks/postprocessing_eval.ipynb`, `ai/notebooks/model_eval.ipynb` (cell `57f93986`, `c6e1480b`, `f82c4a73`), và mục cấu hình cố định trong `raspberry_pi/CLAUDE.md`.
+- `ai/notebooks/model_eval.ipynb` & `ai/notebooks/postprocessing_eval.ipynb`: sửa cell `cefce037` và `policy-ablation` xuất `gradcam_cv5fold.png` và `postprocessing_tradeoff.png` (300 DPI, 100% tiếng Việt, dấu phẩy thập phân).
+- `docs/CHECKLIST_KLTN.md`: tạo mới checklist theo dõi toàn bộ 8 mục lỗi kết quả, lỗi trình bày, phần lược bỏ và 4 đầu việc bắt buộc trích nguyên văn từ `DanhGia_Loc_Bao_KLTN.docx`.
+**Kiểm tra:** Chạy `python -m unittest discover -s raspberry_pi/tests -v` đạt `106/106` test (`OK`, `8,342 s`); `resolve_runtime_settings` trên `mobilenet_v2_radar_final.pt` trả về `threshold=0.6`, `consecutive=3`, `cooldown_sec=3.0`; chạy lại `jupyter nbconvert --execute --inplace` cho `postprocessing_eval.ipynb` và `model_eval.ipynb` đạt mã thoát `0`; kiểm tra trực quan `gradcam_cv5fold.png` và `postprocessing_tradeoff.png`; quét toàn repo không còn sót `live_v3` ngoài lịch sử và thư mục cục bộ `processed_live_v3`. Chưa sửa trực tiếp `.docx`, chưa thử trên phần cứng Pi/radar thật.
+**Còn dở:** Chưa commit/push; tiếp theo xử lý Mục 2 trong `docs/CHECKLIST_KLTN.md` (chạy đối chứng mô hình gốc và `final` trên cùng tập kiểm thử độc lập, lập bảng tổng hợp các phiên bản mô hình) cùng các mục trình bày/TLTK và đo kiểm bổ sung.
+
+### 2026-12-15 — Bổ sung cell phổ 10 hành động (`person_6`), tiến trình DSP 3 bước và lưu đồ mục 3.4.3
+
+**Yêu cầu:** Bổ sung ảnh phổ micro-Doppler thực tế của 10 nhóm hành động và tiến trình xử lý tín hiệu số (DSP) từ dữ liệu `.h5` thô trong `ai/notebooks/model_eval.ipynb` (đổi sang dữ liệu `person_6`), vẽ lưu đồ giải thuật cho khối DSP (`3.4.3`), mở rộng hình `dsp_dc_removal_demo.png` từ `1 × 2` sang `1 × 3` (thêm cột phổ Doppler 1D thang dB), và hướng dẫn vị trí/nội dung chèn vào báo cáo KLTN.
+**Thay đổi:**
+- `ai/notebooks/model_eval.ipynb`: cập nhật Mục 8 (`radarspecaug_code`) sang mẫu `person_6/fall_standing_backward_011_spec_0003.npy`, thêm Mục 9 (`dataset_10actions_md` + `dataset_10actions_code`, dùng `person_6` cho `(a)–(f)` và `person_2` cho `(g)–(j)`) và Mục 10 (`dsp_stages_md` + `dsp_stages_code`, tổng `24` cell), nhúng sẵn output PNG và stdout vào notebook.
+- `ai/outputs/figures/radarspecaugment_demo.png` (`person_6`), `dataset_10actions_spectrograms.png` (`person_6` + `person_2`), `dsp_dc_removal_demo.png` (`1 × 3` cho `3.4.3`: Sparse IQ thô → RMS sau khử DC → cột phổ Doppler 1D thang dB tại `t = 3,2 s` đối chiếu nền `t = 0,5 s`) và `spectrogram_norm_demo.png` (`1 × 2` cho `3.4.4`, từ `person_4/fall_standing_forward_006.h5`): xuất 300 DPI từ dữ liệu thật.
+- `ai/outputs/figures/flowchart_dsp.png`: tạo mới lưu đồ giải thuật khối xử lý tín hiệu số (300 DPI, Times New Roman, STIX math) cho mục `3.4.3`.
+- `raspberry_pi/CLAUDE.md`: cập nhật nhật ký phiên.
+**Kiểm tra:** Thực thi trực tiếp cả 3 cell (`radarspecaug_code`, `dataset_10actions_code`, `dsp_stages_code`) đạt `0` lỗi (`np.allclose` giữa `fall_standing_forward_006.h5` và `.npy` đạt `max_diff = 0.00e+00`); trên `dsp_dc_removal_demo.png` (`1 × 3`) ghi nhận đỉnh ngã tại `t = 3,2 s` đạt `78,59 dB` ở `v = −1,95 m/s` (công suất tại `v ≈ 0 m/s` còn `46,59 dB`, nền tĩnh `t = 0,5 s` trung bình `46,31 dB`); kiểm định tự động không tràn khung trên `flowchart_dsp.png` và kiểm tra trực quan toàn bộ ảnh PNG. Không sửa `.docx` hay mã nguồn runtime, chưa thử trên phần cứng Pi/radar thật.
+**Còn dở:** Chưa commit/push; người dùng chèn `dsp_dc_removal_demo.png` (`1 × 3`), `spectrogram_norm_demo.png` (`1 × 2`) vào mục `3.4.3`–`3.4.4` trong Word rồi nhấn `Ctrl + A` → `F9` cập nhật danh mục.
+
+### 2026-12-14 — Rút gọn Chương 3, đề xuất gọt gộp mục 4.3.3–4.3.4 và vẽ lưu đồ mục 3.4.6
+
+**Yêu cầu:** Rà soát và rút gọn các mục `3.1`–`3.5` trong báo cáo KLTN kèm nguồn trích dẫn đồng bộ với `docs/REFERENCES.md`; đánh giá phương án gộp `4.3.3`–`4.3.4` và vẽ bổ sung một lưu đồ giải thuật cho khối quản lý cảnh báo (`3.4.6`) theo đúng phong cách các lưu đồ có sẵn.
+**Thay đổi:**
+- `ai/outputs/figures/flowchart_alert_manager.png`: tạo mới lưu đồ hai nhánh song song `(a)` xác nhận sự kiện (`EventAlarm`, tham số hóa `θ, K, T_cd`) và `(b)` cảnh báo hai giai đoạn + truyền tin (`AlertManager`) ở 300 DPI với phông Times New Roman.
+- `raspberry_pi/CLAUDE.md`: thêm nhật ký phiên.
+**Kiểm tra:** Kiểm tra phông `times.ttf`, kiểm định tự động tràn khung chữ trong từng khối và xác nhận trực quan ảnh `flowchart_alert_manager.png` (không cắt đường, không đè nhãn); đối chiếu nội dung `de-cuong-kltn.docx` qua bản sao tạm trong `scratch/` và `src/config.py`, `src/alert/{alarm_rules,manager,network}.py`, `2026-12-10_14-33-28.json`. Không sửa tệp `.docx` hay mã nguồn runtime, chưa thử trên phần cứng Pi/radar thật.
+**Còn dở:** Chưa commit/push; chờ người dùng dán nội dung Chương 3, lưu đồ `3.4.6` và mục `4.3.3` gộp vào Word để rà soát đồng bộ toàn bộ báo cáo trước khi nộp.
+
+### 2026-12-14 — Bổ sung mục 3.3 rút gọn, cell RadarSpecAugment và ma trận nhầm lẫn `cv_5fold` trong `model_eval.ipynb`
+
+**Yêu cầu:** Kiểm tra số liệu/mã huấn luyện viết bản nháp mục 3.3 (`3.3.1`, `3.3.2`) và mục 4.2–4.3 (rút gọn 4.2.2 tập trung vào mô hình chính mở khóa toàn bộ); thêm cell tự chạy trong `ai/notebooks/model_eval.ipynb` minh họa `RadarSpecAugment` và cell riêng vẽ ma trận nhầm lẫn cho cấu hình chính `cv_5fold · radar_specaug`.
+**Thay đổi:**
+- `ai/notebooks/model_eval.ipynb`: thêm Mục 8 (`radarspecaug_md` + `radarspecaug_code`) minh họa `RadarSpecAugment` trên lưới `64 × 64` và chèn cell độc lập `cm_cv5fold_only` sau cell `[10]` vẽ ma trận nhầm lẫn tối giản (bỏ tiêu đề thừa trên ảnh, thanh màu `%`) của `cv_5fold · radar_specaug` (`seed 1`, `n = 3 202` cửa sổ, tổng `20` cell).
+- `ai/outputs/figures/radarspecaugment_demo.png` và `ai/outputs/figures/confusion_matrix_cv5fold.png`: xuất ảnh 300 DPI và nhúng sẵn output PNG vào `model_eval.ipynb`.
+- `raspberry_pi/CLAUDE.md`: cập nhật nhật ký phiên.
+**Kiểm tra:** Thực thi trực tiếp cả hai cell mới (`radarspecaug_code`, `cm_cv5fold_only`) qua Python thành công; kiểm tra trực quan cả hai tệp ảnh (`confusion_matrix_cv5fold.png` xác nhận `TN=2132 [96,8%]`, `FP=70 [3,2%]`, `FN=82 [8,2%]`, `TP=918 [91,8%]`) và trích xuất số liệu trực tiếp từ `model_eval.ipynb`, `postprocessing_eval.ipynb`, `2026-12-10_14-33-28`. Không sửa tệp `.docx` hay mã nguồn runtime, chưa thử trên phần cứng Pi/radar thật.
+**Còn dở:** Chưa commit/push; người dùng cập nhật mục 4.2–4.3 (và bổ sung số TP/FN/FP phiên 1 giờ từ phiếu chấm vào 4.3.1–4.3.2) vào Word rồi hoàn thiện mục 4.3.4/Kết luận.
+
+### 2026-12-14 — Rà soát phân bổ trang báo cáo KLTN, soạn gọn mục 2.5–2.7 và thay nguồn UART sang `ti2010uart`
+
+**Yêu cầu:** Phân tích nguyên nhân báo cáo `docs/de-cuong-kltn.docx` tăng lên 95 trang so với giới hạn 100 trang, đề xuất gọt Chương 2 (công thức/hình/mục 2.5–2.7), và thay nguồn UART bị Access Denied (`pena2020uart` trên `analog.com`) bằng tài liệu chính hãng truy cập được.
+**Thay đổi:**
+- `docs/REFERENCES.md`: thay `pena2020uart` bằng `ti2010uart` (Texas Instruments, *KeyStone Architecture UART User Guide*, `SPRUGP1`, Nov. 2010, PDF trực tiếp), giữ tổng **31 mục cốt lõi**.
+- `raspberry_pi/CLAUDE.md`: thêm nhật ký phiên.
+**Kiểm tra:** Chạy script Python kiểm chứng `docs/REFERENCES.md` đạt `31/31` khóa tra cứu nhanh, `31/31` mục chi tiết, `31/31` khối BibTeX khớp 1-1, `0` tham chiếu `pena2020uart` / `analog.com`, `0` đường dẫn cục bộ. Không sửa tệp `.docx` hay mã nguồn runtime, chưa thử trên phần cứng Pi/radar thật.
+**Còn dở:** Chưa commit/push; chờ người dùng gọt xong Chương 2 (`2.4`–`2.7`) trong Word để chuyển sang viết mục 3.3.
+
+### 2026-12-13 — Rà soát nguồn phần cứng/giao thức/app, sàng lọc `docs/REFERENCES.md` còn 31 mục và kiểm tra mục 2.4–2.7
+
+**Yêu cầu:** Rà soát các nguồn mới (từ Raspberry Pi trở xuống, giao thức và app) trong `docs/Baocao_KLTN.docx` bản 18:21, sàng lọc gọn bộ nguồn cốt lõi (gỡ thêm `long2024tinyml`, `okusa2026sim2real`, bổ sung `minh2024iot` và `simcom2024a7680c`), đồng thời rà soát và soạn lại mục 2.4 theo `docs/de-cuong-kltn.docx` kèm trích dẫn đúng nguồn.
+**Thay đổi:**
+- `docs/REFERENCES.md`: bổ sung các nguồn phần cứng/giao thức/app đạt chuẩn, sàng lọc 15 mục trùng/cũ/vụn và bổ sung `minh2024iot` (Mục 8), `simcom2024a7680c` (Mục 9) → tổng **31 mục cốt lõi** (`19` bài khoa học ở Mục 1–8 + `6` phần cứng/datasheet ở Mục 9 + `4` chuẩn giao thức ở Mục 10 + `2` nền tảng app ở Mục 11).
+- `raspberry_pi/CLAUDE.md`: cập nhật nhật ký phiên.
+**Kiểm tra:** Chạy script Python kiểm chứng `docs/REFERENCES.md` đạt `31/31` khóa tra cứu nhanh, `31/31` mục chi tiết, `31/31` khối BibTeX khớp 1-1, `0` khóa đã gỡ còn sót và `0` đường dẫn cục bộ (`docs/`, `d:/`, `D:\`); đối chiếu trực tiếp mục 2.4–2.7 trong `docs/de-cuong-kltn.docx` với `RP-008344-DS-7`, `XM125-datasheet.pdf`, `lm2596.pdf`. Không sửa tệp `.docx` hay mã nguồn runtime, chưa thử trên Pi/radar thật.
+**Còn dở:** Chưa commit/push; chờ người dùng cập nhật mục 2.4 vào Word, rà tiếp 2.5–2.7 và tải bản PDF `A7680C Hardware Design Manual` lưu dự phòng vào `docs/datasheet/`.
+
+### 2026-12-13 — Bổ sung quy ước dấu trục vận tốc micro-Doppler chuẩn A121 vào các tài liệu `.md`
+
+**Yêu cầu:** Làm rõ và ghi nhận vào các tệp tài liệu `.md` nguyên nhân chiều vận tốc trên spectrogram của dự án (ngã về trước ở nửa âm, ngã ra sau ở nửa dương) ngược dấu với đa số bài báo radar truyền thống nhưng vẫn phát hiện ngã chính xác.
+**Thay đổi:**
+- `README.md`, `ai/README.md`, `raspberry_pi/README.md`, `CLAUDE.md`, `raspberry_pi/CLAUDE.md`: tích hợp giải thích quy ước pha I/Q của Acconeer A121 (`v = dR/dt`: âm = tiến lại gần, dương = ra xa, nhất quán với `acconeer.exptool.a121.algo.speed`) đối chiếu với quy ước Doppler CW/FMCW cổ điển (`f_d = -(2/λ)·(dR/dt)`), và lưu ý tính đồng nhất giữa `ai/` với `raspberry_pi/`.
+- `raspberry_pi/CLAUDE.md`: cập nhật mục `## Quy ước quan trọng` và thêm nhật ký phiên.
+**Kiểm tra:** Kiểm tra `git diff` trên cả 5 tệp `.md` xác nhận nội dung chính xác, liền mạch, không vỡ bảng Markdown hay chứa ký tự cảm thán/emoji. Không sửa mã nguồn runtime và chưa thử trên phần cứng Raspberry Pi/radar thật.
+**Còn dở:** Chưa commit/push Git.
+
+### 2026-12-12 — Mở rộng `ai/notebooks/model_eval.ipynb` đánh giá đồng bộ `u0`, `u5`, `u8` và `Full` backbone
+
+**Yêu cầu:** Điều chỉnh `ai/notebooks/model_eval.ipynb` để đánh giá chung 4 mức mở khóa backbone đã train (`u0`, `u5`, `u8`, `Full`) làm bằng chứng phục vụ viết báo cáo KLTN.
+**Thay đổi:**
+- `ai/notebooks/model_eval.ipynb`: cập nhật thành 17 cell (thêm cell `ablation-plot`), kiểm tra khớp `split.csv` giữa `cv_5fold_u0`, `cv_5fold_u5`, `cv_5fold_u8` và `cv_5fold`; bổ sung bảng/lưới hội tụ `2×4`, bảng ablation `4 mức × 2 chế độ` (Macro 5 fold, hiệu quả `Δ RadarSpecAug`, Pooled 3 seed), biểu đồ xu hướng `F1/ROC-AUC/AP` kèm `±1 SD`, đường cong ROC/PR chồng 4 mức có khung phóng to, đối chiếu F1 từng fold + 4 ma trận nhầm lẫn cạnh nhau, bảng tỷ lệ lỗi theo 10 động tác qua `u0 → Full`, và tổng hợp nhận định transfer learning; giữ nguyên toàn bộ Grad-CAM++ và kiểm chứng học tắt của mô hình chính.
+- `raspberry_pi/CLAUDE.md`: cập nhật nhật ký phiên.
+**Kiểm tra:** Thực thi lại toàn bộ `ai/notebooks/model_eval.ipynb` bằng `jupyter nbconvert --execute --inplace` trên CPU (1m49s) đạt `17/17` cell (`execution_count` `1..9`, `0` lỗi); đối chiếu khớp số liệu Macro 5 fold (`F1`: `u0` `0,7492/0,7389`, `u5` `0,9023/0,9033`, `u8` `0,8909/0,9161`, `Full` `0,8583/0,9191`). Không sửa runtime hay thử trên phần cứng Pi/radar thật.
+**Còn dở:** Chưa commit/push Git; sẵn sàng trích bảng và hình từ `model_eval.ipynb` sang báo cáo KLTN.
+
+### 2026-12-12 — Đồng bộ `docs/REFERENCES.md` (bỏ 3 PDF, thêm 3 datasheet) và rà soát vai trò 3 bài báo chính
+
+**Yêu cầu:** Gỡ 3 tài liệu đã xóa PDF, bổ sung thư mục `docs/datasheet/` vào `docs/REFERENCES.md`, và xác minh vai trò trích dẫn của `seflek2026yolo`, `cho2025bnn`, `gianoglio2023onedge`.
+**Thay đổi:**
+- `docs/REFERENCES.md`: gỡ `howard2017mobilenets`, `selvaraju2016gradcam`, `tan2024har` khỏi bảng tra cứu nhanh và các mục 5, 7; bổ sung mục `9. Datasheet & Tài liệu kỹ thuật phần cứng` (`acconeer2023xm125ds`, `raspberrypi2024pi4ds`, `acconeer2026xm125guide`) cùng bảng tra cứu tương ứng.
+- `raspberry_pi/CLAUDE.md`: cập nhật nhật ký phiên.
+**Kiểm tra:** Kiểm tra tự động trên `docs/REFERENCES.md` đạt `27/27` mục, `27/27` khối BibTeX và `27/27` liên kết tra cứu nhanh khớp đúng thứ tự; `0` tham chiếu tới 3 khóa đã xóa và `0` đường dẫn cục bộ (`docs/`, `d:/`, `.pdf`). Đối chiếu trực tiếp nội dung 3 bài PDF (`seflek2026yolo`, `cho2025bnn`, `gianoglio2023onedge`). Không sửa mã nguồn runtime hay thử trên phần cứng Pi/radar thật.
+**Còn dở:** Chưa commit/push; chờ người dùng chốt phạm vi trích dẫn 3 bài chính trong `Baocao_KLTN.docx`.
 
 ### 2026-12-11 — Gom kết quả LOSO vào `ai/outputs/test_loso/` và chuẩn bị lệnh train CV (`u0`, `u5`, `u8`)
 

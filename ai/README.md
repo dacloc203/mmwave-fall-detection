@@ -64,7 +64,7 @@ Liên kết nhanh tới các tệp chính:
 | `frame_rate` | `10 Hz` | Bước thời gian mỗi cột Doppler là 0.1 s |
 | `profile`, `hwaas` | `PROFILE_5`, `32` | Tham số phát xung và trung bình phần cứng cố định giữa bước thu dữ liệu và runtime trên Pi |
 
-Ở tần số sóng mang 60.5 GHz (`λ ≈ 5 mm`), tần số Doppler tuân theo `f_d = 2v / λ`, tương ứng `1 m/s ≈ 400 Hz`. Với lấy mẫu I/Q phức ở `2800 Hz` và `N_FFT = 64`, phạm vi vận tốc là `±3.47 m/s` và độ rộng 1 bin là `43.75 Hz ≈ 0.108 m/s`. Quy ước dấu của dự án: vận tốc âm biểu thị chuyển động tiến lại gần radar, vận tốc dương biểu thị chuyển động ra xa.
+Ở tần số sóng mang 60.5 GHz (`λ ≈ 5 mm`), độ lớn dịch tần Doppler tuân theo `|f_d| = 2|v| / λ`, tương ứng `1 m/s ≈ 400 Hz`. Với lấy mẫu I/Q phức ở `2800 Hz` và `N_FFT = 64`, phạm vi vận tốc là `±3.47 m/s` và độ rộng 1 bin là `43.75 Hz ≈ 0.108 m/s`. Về chiều dấu, tín hiệu I/Q của cảm biến Acconeer A121 có pha tăng theo khoảng cách `R`, nên phép biến đổi FFT chuẩn không đổi dấu (nhất quán với thuật toán vận tốc trong `acconeer.exptool.a121.algo.speed`) biểu diễn trực tiếp vận tốc hướng tâm `v = dR/dt`: vận tốc âm ứng với chuyển động tiến lại gần radar và vận tốc dương ứng với chuyển động đi ra xa. Quy ước này ngược dấu so với định nghĩa tần số Doppler truyền thống (`f_d = -(2/λ)·(dR/dt)`) thường dùng trong các tài liệu radar CW/FMCW, vì vậy khi đối tượng đứng quay mặt về phía radar, cú ngã về trước tạo vệt năng lượng chủ đạo ở nửa âm còn ngã ngửa ra sau nằm ở nửa dương. Do cùng một quy ước và phép biến đổi được duy trì đồng nhất giữa pha huấn luyện (`ai/`) và pha suy luận (`raspberry_pi/`), sự khác biệt chiều dấu này không ảnh hưởng đến hiệu năng phân loại của mô hình CNN.
 
 ### Chuỗi xử lý tín hiệu (DSP)
 
@@ -138,8 +138,8 @@ python ai/notebooks/scripts/train_model.py --device cuda --unfreeze-last 19 --fi
 Khi cần bổ sung các cửa sổ ngã và mẫu âm khó (hard negative) xuất từ các phiên chạy thật trên Raspberry Pi (`raspberry_pi/recordings/labels.json`), sử dụng [build_live_dataset.py](notebooks/scripts/build_live_dataset.py) để tạo bộ dữ liệu tách biệt (không làm thay đổi `ai/data/processed/`) và huấn luyện có trọng số mẫu:
 
 ```bash
-python ai/notebooks/scripts/build_live_dataset.py --export --hard-stride 0.5 --fall-stride 1.0 --nonfall-stride 6.4 --out ai/data/processed_live_v3
-python ai/notebooks/scripts/train_model.py --device cuda --processed ai/data/processed_live_v3 --unfreeze-last 19 --final radar_specaug --live-weight 2.0 --final-name mobilenet_v2_radar_live_v3.pt
+python ai/notebooks/scripts/build_live_dataset.py --export --hard-stride 0.5 --fall-stride 1.0 --nonfall-stride 6.4 --out ai/data/processed_live_final
+python ai/notebooks/scripts/train_model.py --device cuda --processed ai/data/processed_live_final --unfreeze-last 19 --final radar_specaug --live-weight 2.0 --final-name mobilenet_v2_radar_final.pt
 ```
 
 Toàn bộ cửa sổ `_live_` được giữ trong tập train; tập validation (20%) chỉ tách từ dữ liệu chuẩn `p1`–`p7`.

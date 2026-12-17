@@ -65,8 +65,8 @@ raspberry_pi/
 
 - **Phân bổ CPU và luồng:** Gán Core 0, Core 1, Core 2 là CPU affinity trên Linux (không chiếm độc quyền CPU hệ điều hành). Core 2 tách hai luồng chính là `actuator` (`gpio.py`) và `network` (`network.py`); các tác vụ Paho socket, Wi-Fi monitor, PPP worker và SIM worker chạy trên luồng riêng để lệnh hệ thống hoặc lệnh AT không chặn MQTT.
 - **Ranh giới tài nguyên:** Chỉ thread actuator tạo và điều khiển chân GPIO (kể cả `PWR_EN_SIM`; thread network chỉ gửi yêu cầu bật/tắt). Chỉ `AlertManager` thay đổi trạng thái hệ thống và cảnh báo. Khi dừng chương trình, còi tắt ngay lập tức, thread network dừng PPP/SMS trước rồi thread actuator mới hạ `PWR_EN_SIM`.
-- **Suy luận thời gian thực:** Radar lấy frame ở tần số `10 Hz`; Core 1 gom cửa sổ `6.4 s` (64 frame) và chạy MobileNetV2 mỗi `0.5 s` (bước trượt 5 frame). Hàm DSP trong [src/sensor/dsp.py](src/sensor/dsp.py) và [src/model/spectrogram.py](src/model/spectrogram.py) phải khớp hoàn toàn với [ai/src/signal_processing.py](../ai/src/signal_processing.py).
-- **Chính sách cảnh báo hiện tại:** Cấu hình mặc định sử dụng model `models/mobilenet_v2_radar_live_v3.pt` kết hợp [models/mobilenet_v2_radar_live_v3.policy.json](models/mobilenet_v2_radar_live_v3.policy.json) với `FALL_THRESHOLD = 0.6`, `CONFIRM_WINDOWS = 3` (tăng từ 2 lên 3 để giảm báo nhầm khi đi ra khỏi vùng quét), `COOLDOWN_SECONDS = 10.0` (ghi đè mức 3.0 của `.policy.json` để khớp `PRE_ALARM_SECONDS = 10.0` và chống báo đúp), `WATCHDOG_SECONDS = 10.0` và thời gian chờ cục bộ `PRE_ALARM_SECONDS = 10.0`. Chỉ có một model phát hiện duy nhất trong runtime.
+- **Suy luận thời gian thực:** Radar lấy frame ở tần số `10 Hz`; Core 1 gom cửa sổ `6.4 s` (64 frame) và chạy MobileNetV2 mỗi `0.5 s` (bước trượt 5 frame). Hàm DSP trong [src/sensor/dsp.py](src/sensor/dsp.py) và [src/model/spectrogram.py](src/model/spectrogram.py) phải khớp hoàn toàn với [ai/src/signal_processing.py](../ai/src/signal_processing.py), bao gồm quy ước trục vận tốc hướng tâm của A121 (`v = dR/dt`: nửa trên ảnh là vận tốc dương/ra xa, nửa dưới là vận tốc âm/tiến lại gần; không đảo chiều độc lập nếu không tiền xử lý và huấn luyện lại mô hình).
+- **Chính sách cảnh báo hiện tại:** Cấu hình mặc định sử dụng model `models/mobilenet_v2_radar_final.pt` kết hợp [models/mobilenet_v2_radar_final.policy.json](models/mobilenet_v2_radar_final.policy.json) với `FALL_THRESHOLD = 0.6`, `CONFIRM_WINDOWS = 3` (tăng từ 2 lên 3 để giảm báo nhầm khi đi ra khỏi vùng quét), `COOLDOWN_SECONDS = 10.0` (ghi đè mức 3.0 của `.policy.json` để khớp `PRE_ALARM_SECONDS = 10.0` và chống báo đúp), `WATCHDOG_SECONDS = 10.0` và thời gian chờ cục bộ `PRE_ALARM_SECONDS = 10.0`. Chỉ có một model phát hiện duy nhất trong runtime.
 
 Lưu ý: mã nguồn đối chiếu cũ `code_IOT/` đã được chuyển hoàn toàn vào `src/` và đưa vào `.gitignore`, không còn sử dụng khi chạy hệ thống.
 
@@ -213,7 +213,7 @@ Báo cáo được xuất ra `raspberry_pi/outputs/hardware_check.json` (tệp n
 4. Xác nhận luồng thông báo đẩy FCM qua bridge và đồng bộ trạng thái `device/alert_ack` khi nhấn nút vật lý.
 5. Chạy thử nghiệm liên tục dài giờ trong môi trường thực tế để ghi nhận nhiệt độ CPU, RAM, độ trễ suy luận và tỷ lệ báo nhầm theo giờ.
 
-**Trạng thái hiện tại:** Bộ unit test (`tests/`) và replay kiểm chứng trên model `mobilenet_v2_radar_live_v3.pt` (`0.6 / K=3 / 3.0 s`) đã chạy đạt trên máy phát triển. Việc chạy thực nghiệm dài ngày trên phần cứng Raspberry Pi kết hợp radar XM125 và module SIM A7680C thật vẫn đang chờ hoàn tất nghiệm thu.
+**Trạng thái hiện tại:** Bộ unit test (`tests/`) và replay kiểm chứng trên model `mobilenet_v2_radar_final.pt` (`0.6 / K=3 / 3.0 s`) đã chạy đạt trên máy phát triển. Việc chạy thực nghiệm dài ngày trên phần cứng Raspberry Pi kết hợp radar XM125 và module SIM A7680C thật vẫn đang chờ hoàn tất nghiệm thu.
 
 ## Triển khai dịch vụ systemd
 

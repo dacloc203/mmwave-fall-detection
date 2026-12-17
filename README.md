@@ -20,11 +20,11 @@ Hệ thống giải quyết bài toán phát hiện té ngã không tiếp xúc 
 | Cảm biến radar | Acconeer XM125 / A121 (60.5 GHz), giao tiếp UART 115200 baud |
 | Cấu hình quét | `start_point=400`, `step_length=240`, `num_points=3` (~1.0 / 1.6 / 2.2 m), `PROFILE_5`, `HWAAS=32` |
 | Tần số lấy mẫu | `frame_rate=10 Hz`, `sweeps_per_frame=64`, `sweep_rate=2800 Hz` |
-| Trục vận tốc micro-Doppler | Phạm vi `±3.47 m/s`, độ phân giải `0.108 m/s` (43.75 Hz/bin); âm = tiến lại gần, dương = ra xa |
+| Trục vận tốc micro-Doppler | Phạm vi `±3.47 m/s`, độ phân giải `0.108 m/s` (43.75 Hz/bin); vận tốc hướng tâm theo chuẩn A121 (`v = dR/dt`: âm = tiến lại gần, dương = ra xa, ngược dấu quy ước Doppler truyền thống) |
 | Cửa sổ spectrogram | 64 frame (6.4 s), `to_db` → cắt percentile 1–99% → min-max `[0, 1]` → resize bicubic `224×224` |
 | Bước trượt (stride) | Huấn luyện mặc định 1.0 s (fall/non-fall 12 s) hoặc 3.2 s (non-fall 30/60 s); chạy thực tế và replay 0.5 s (5 frame) |
 | Mô hình phân loại | MobileNetV2 (pretrained ImageNet, 2 lớp `non-fall` / `fall`) |
-| Chính sách cảnh báo trên Pi | `mobilenet_v2_radar_live_v3.pt`: `threshold=0.6`, `consecutive=3`, `cooldown=3.0 s` |
+| Chính sách cảnh báo trên Pi | `mobilenet_v2_radar_final.pt`: `threshold=0.6`, `consecutive=3`, `cooldown=3.0 s` |
 
 ## Kiến trúc tổng thể
 
@@ -99,4 +99,4 @@ npm run lint
 
 - **Đồng bộ DSP và model:** Các hàm DSP trong [ai/src/signal_processing.py](ai/src/signal_processing.py) phải khớp về mặt toán học với [raspberry_pi/src/sensor/dsp.py](raspberry_pi/src/sensor/dsp.py) và [raspberry_pi/src/model/spectrogram.py](raspberry_pi/src/model/spectrogram.py). Khi sửa bất kỳ bước tiền xử lý nào, cần cập nhật cả hai phía và xác nhận lại bằng `python -m raspberry_pi.src.tools.replay --all`. Khi cập nhật model triển khai trên Pi, luôn giữ cặp file `.pt` và `.policy.json` đi kèm.
 - **Tệp bỏ qua trong `.gitignore`:** Repository không theo dõi cache notebook, hình ảnh PNG báo cáo sinh lại, `ai/data/processed_live*/`, bản ghi chưa gán nhãn (`thu1`–`thu5`), `_training_windows/`, mã nguồn đối chiếu cũ `raspberry_pi/code_IOT/`, `raspberry_pi/outputs/`, file cấu hình cá nhân (`.env`, khóa bí mật, `CLAUDE.md`, `AGENTS.md`). Không dùng `git add -f` để đưa cache hoặc khóa riêng lên Git.
-- **Giới hạn hiện tại:** Các chỉ số đánh giá chính trong `ai/` được tính trên tập dữ liệu nghiên cứu ngắn hạn gồm 3 người qua 7 phiên thu (`679 trial / 4392 window`, trong đó 3202 window `selected=1`, đánh giá offline bằng 5-fold CV theo trial). Bản checkpoint triển khai `mobilenet_v2_radar_live_v3.pt` (`0.6 / K=3 / cooldown=3.0 s`) đã vượt qua các bài kiểm thử phần mềm và replay offline, nhưng độ ổn định chạy liên tục dài ngày và tỷ lệ báo nhầm theo giờ trên phần cứng Raspberry Pi, XM125 và SIM A7680C thật vẫn cần được nghiệm thu trực tiếp ngoài thực địa.
+- **Giới hạn hiện tại:** Các chỉ số đánh giá chính trong `ai/` được tính trên tập dữ liệu nghiên cứu ngắn hạn gồm 3 người qua 7 phiên thu (`679 trial / 4392 window`, trong đó 3202 window `selected=1`, đánh giá offline bằng 5-fold CV theo trial). Bản checkpoint triển khai `mobilenet_v2_radar_final.pt` (`0.6 / K=3 / cooldown=3.0 s`) đã vượt qua các bài kiểm thử phần mềm và replay offline, nhưng độ ổn định chạy liên tục dài ngày và tỷ lệ báo nhầm theo giờ trên phần cứng Raspberry Pi, XM125 và SIM A7680C thật vẫn cần được nghiệm thu trực tiếp ngoài thực địa.
