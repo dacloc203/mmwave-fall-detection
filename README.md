@@ -1,4 +1,11 @@
-# Radar Fall Detection
+# Hệ thống phát hiện té ngã thời gian thực bằng radar 60.5 GHz (XM125) kết hợp MobileNetV2
+
+![Radar](https://img.shields.io/badge/Radar-Acconeer%20XM125%20%2860.5%20GHz%29-0A66C2?style=flat)
+![Python](https://img.shields.io/badge/Python-3.12%20%7C%203.13-3776AB?style=flat&logo=python&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-MobileNetV2-EE4C2C?style=flat&logo=pytorch&logoColor=white)
+![Raspberry Pi](https://img.shields.io/badge/Raspberry%20Pi-4%20%2864--bit%29-A22846?style=flat&logo=raspberrypi&logoColor=white)
+![React Native](https://img.shields.io/badge/React%20Native-0.87%20%2B%20TypeScript-61DAFB?style=flat&logo=react&logoColor=111111)
+![IoT](https://img.shields.io/badge/IoT-MQTT%20%7C%20FCM%20%7C%204G%20SIM-5C2D91?style=flat)
 
 Hệ thống phát hiện té ngã sử dụng module radar sóng milimet **Acconeer XM125 (cảm biến A121, 60.5 GHz)**, trích xuất tín hiệu I/Q thô (Sparse IQ), xử lý tín hiệu thành dạng spectrogram micro-Doppler để phân loại trạng thái `fall` / `non-fall` bằng mô hình **MobileNetV2**, triển khai suy luận thời gian thực trên **Raspberry Pi** và gửi cảnh báo tới ứng dụng di động **React Native** qua MQTT/FCM.
 
@@ -53,7 +60,7 @@ Repository tách biệt rõ hai pha thực thi:
 ## Cấu trúc thư mục
 
 ```text
-capstone_project/
+radar-fall-detection/
 ├── README.md                       Tài liệu tổng quan dự án
 ├── ai/                             Phân hệ xử lý dữ liệu, huấn luyện và đánh giá mô hình
 │   ├── README.md                   Tài liệu kỹ thuật phân hệ AI
