@@ -1,4 +1,4 @@
-# Hệ thống phát hiện té ngã thời gian thực bằng radar 60.5 GHz (XM125) kết hợp MobileNetV2
+# Hệ thống phát hiện té ngã thời gian thực bằng radar 60.5 GHz kết hợp CNN
 
 ![Radar](https://img.shields.io/badge/Radar-Acconeer%20XM125%20%2860.5%20GHz%29-0A66C2?style=flat)
 ![Python](https://img.shields.io/badge/Python-3.12%20%7C%203.13-3776AB?style=flat&logo=python&logoColor=white)
@@ -105,5 +105,5 @@ npm run lint
 ## Quy ước Git và giới hạn hiện tại
 
 - **Đồng bộ DSP và model:** Các hàm DSP trong [ai/src/signal_processing.py](ai/src/signal_processing.py) phải khớp về mặt toán học với [raspberry_pi/src/sensor/dsp.py](raspberry_pi/src/sensor/dsp.py) và [raspberry_pi/src/model/spectrogram.py](raspberry_pi/src/model/spectrogram.py). Khi sửa bất kỳ bước tiền xử lý nào, cần cập nhật cả hai phía và xác nhận lại bằng `python -m raspberry_pi.src.tools.replay --all`. Khi cập nhật model triển khai trên Pi, luôn giữ cặp file `.pt` và `.policy.json` đi kèm.
-- **Tệp bỏ qua trong `.gitignore`:** Repository không theo dõi cache notebook, hình ảnh PNG báo cáo sinh lại, `ai/data/processed_live*/`, bản ghi chưa gán nhãn (`thu1`–`thu5`), `_training_windows/`, mã nguồn đối chiếu cũ `raspberry_pi/code_IOT/`, `raspberry_pi/outputs/`, file cấu hình cá nhân (`.env`, khóa bí mật, `CLAUDE.md`, `AGENTS.md`). Không dùng `git add -f` để đưa cache hoặc khóa riêng lên Git.
+- **Tệp bỏ qua trong `.gitignore`:** Repository không theo dõi cache notebook, hình ảnh PNG báo cáo sinh lại, `ai/data/processed_final/`, `ai/data/processed_live*/`, bản ghi chưa gán nhãn (`thu1`–`thu5`), `_training_windows/`, mã nguồn đối chiếu cũ `raspberry_pi/code_IOT/`, `raspberry_pi/outputs/`, file cấu hình cá nhân (`.env`, khóa bí mật, `CLAUDE.md`, `AGENTS.md`). Không dùng `git add -f` để đưa cache hoặc khóa riêng lên Git.
 - **Giới hạn hiện tại:** Các chỉ số đánh giá chính trong `ai/` được tính trên tập dữ liệu nghiên cứu ngắn hạn gồm 3 người qua 7 phiên thu (`679 trial / 4392 window`, trong đó 3202 window `selected=1`, đánh giá offline bằng 5-fold CV theo trial). Bản checkpoint triển khai `mobilenet_v2_radar_final.pt` (`0.6 / K=3 / cooldown=3.0 s`) đã vượt qua các bài kiểm thử phần mềm và replay offline, nhưng độ ổn định chạy liên tục dài ngày và tỷ lệ báo nhầm theo giờ trên phần cứng Raspberry Pi, XM125 và SIM A7680C thật vẫn cần được nghiệm thu trực tiếp ngoài thực địa.

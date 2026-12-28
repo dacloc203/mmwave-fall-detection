@@ -39,6 +39,7 @@ ai/data/processed/person_*/*/*
 # Bản lưu dataset stride 0.5 s trước khi chuyển processed sang stride 1 s
 ai/data/processed_05s/
 ai/data/processed_live*/
+ai/data/processed_final/
 ai/outputs/figures/
 # Bỏ qua checkpoint của lần train mới. Các checkpoint từng được Git theo dõi
 # vẫn được giữ để máy khác có thể review/replay các bộ model hiện có.

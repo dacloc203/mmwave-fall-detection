@@ -138,8 +138,8 @@ python ai/notebooks/scripts/train_model.py --device cuda --unfreeze-last 19 --fi
 Khi cần bổ sung các cửa sổ ngã và mẫu âm khó (hard negative) xuất từ các phiên chạy thật trên Raspberry Pi (`raspberry_pi/recordings/labels.json`), sử dụng [build_live_dataset.py](notebooks/scripts/build_live_dataset.py) để tạo bộ dữ liệu tách biệt (không làm thay đổi `ai/data/processed/`) và huấn luyện có trọng số mẫu:
 
 ```bash
-python ai/notebooks/scripts/build_live_dataset.py --export --hard-stride 0.5 --fall-stride 1.0 --nonfall-stride 6.4 --out ai/data/processed_live_final
-python ai/notebooks/scripts/train_model.py --device cuda --processed ai/data/processed_live_final --unfreeze-last 19 --final radar_specaug --live-weight 2.0 --final-name mobilenet_v2_radar_final.pt
+python ai/notebooks/scripts/build_live_dataset.py --export --hard-stride 0.5 --fall-stride 1.0 --nonfall-stride 6.4 --out ai/data/processed_final
+python ai/notebooks/scripts/train_model.py --device cuda --processed ai/data/processed_final --unfreeze-last 19 --final radar_specaug --live-weight 2.0 --final-name mobilenet_v2_radar_final.pt
 ```
 
 Toàn bộ cửa sổ `_live_` được giữ trong tập train; tập validation (20%) chỉ tách từ dữ liệu chuẩn `p1`–`p7`.
